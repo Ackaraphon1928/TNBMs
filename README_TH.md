@@ -1,32 +1,7 @@
-# Rejurun Trajectory Lab v4 — TNBM only
+# Rejurun Trajectory Lab — TNBMs
 
 The experiment trains only the **TNBM/MPS tensors**, then draws joint trajectories from the Born probabilities and decodes them using a fixed formula. It evaluates a single model.
 
-## Getting started
-
-1. `Rejurun_Trajectory_Lab_v4.html` — Offline English report with 15 figures, explanations of the results, and an interactive view of out-of-fold (OOF) trajectories and learned probabilities for each subject.
-2. `Rejurun_Trajectory_Lab_v4.ipynb` — Detailed, self-contained notebook that defines variables, units, and shapes and explains the training and inference workflows. It follows Case 8 through input evidence, target encoding, TNBM likelihood, sampling, inverse decoding, and trajectory summaries. It includes executed outputs and embeds the source, data, checkpoints, and results.
-3. `Rejurun_Trajectory_Lab_v4_Summary_EN.pdf` — Illustrated English report for reading and presenting.
-4. `results/Insights_TH.md` — Findings, limitations, and priorities for developing the TNBM.
-
-## Changes in v4
-
-| Component | v4 |
-|---|---|
-| Predictive inputs | Age, sex, Fitzpatrick type, site, and baseline R0/R1/R6 only |
-| Fixed target encoding | `ratio = y / (baseline + [0.01,0.01,1])`, with values in mm, mm, and percentage points, respectively |
-| Target code | 0 represents an exact zero. Codes 1–32 represent 32 ratio bins in (0,2]. |
-| Context | Hard evidence for categorical inputs and fixed numeric evidence grids for age and baseline measurements |
-| Trainable parameters | Only real open-boundary MPS tensors, with 2,020 entries at bond dimension 2 |
-| Loss | observed-data conditional negative log likelihood |
-| Missing follow-up | Sum over all missing target codes using exact double-layer MPS contractions |
-| Sampling | Sequential conditional categorical probabilities for 15 targets. Each draw is a complete trajectory. |
-| Inverse | Multiply the bin midpoint by (baseline + offset), then enforce R1 <= R0. |
-| Noise | The default inverse uses deterministic midpoints without random jitter. The model has no learned noise component. |
-
-v4 removes the EVS circuit and readout, Gaussian baselines and controls, SVD and factor fitting, kernel outcome prediction, the learned scaler, and residual covariance. The earlier figures and results for those models are excluded.
-
-**Representation change.** v4 replaces the rank-3 latent representation of 12 binary sites with 7 context sites and 15 categorical outcome sites, each with 33 states. It uses a categorical Born machine with a fixed decoder and contracts the MPS directly, without a 22-qubit circuit or enumeration of the 33^15 possible future states.
 
 ## Input / output contract
 
