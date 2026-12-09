@@ -349,73 +349,73 @@ def write_insights(root,model,summary,subgroup,probability,qa,corr,dist,sens):
     older=indexed.loc[('age_band','50-60')];middle=indexed.loc[('age_band','40-49')]
     three=indexed.loc[('Fitzpatrick','III')];five=indexed.loc[('Fitzpatrick','V')]
     female=indexed.loc[('sex','F')];male=indexed.loc[('sex','M')]
-    coverage_text='ต่ำกว่าเป้าหมาย ช่วงทำนายแคบหรือคลาดตำแหน่ง' if summary.Coverage90<.89 else ('สูงกว่าเป้าหมาย อาจกระจายกว้างเกินไป' if summary.Coverage90>.95 else 'อยู่ใกล้เป้าหมายโดยรวม แต่ต้องตรวจแยก outcome และเดือน')
-    text=f'''# Rejurun Trajectory Lab v4 — ผลและ insight
+    coverage_text='falls below target, suggesting intervals that are too narrow or poorly centered' if summary.Coverage90<.89 else ('exceeds the target, suggesting the intervals may be too wide' if summary.Coverage90>.95 else 'is close to target overall. Check each outcome and month separately')
+    text=f'''# Rejurun Trajectory Lab v4 — Results and insights
 
-## 1. สิ่งที่เปลี่ยน
-ฝึกเฉพาะ MPS/Born tensors ของ TNBM จำนวน {len(model.mps.theta):,} entries เท่านั้น ไม่มี EVS, SVD, learned factor decoder, kernel outcome predictor, ridge readout หรือ covariance/noise model และไม่มีตารางเปรียบเทียบโมเดลอื่น
+## 1. Changes in v4
+Training optimizes only the {len(model.mps.theta):,} MPS tensor entries in the tensor-network Born machine (TNBM). The experiment excludes EVS, SVD, learned factor decoders, kernel outcome predictors, ridge readouts, and covariance or noise models. It reports results for one model.
 
-Input ยังคงมี 7 fields (demographic + baseline) และ output เป็น R0/R1/R6 ในเดือน 1,2,3,5,8
-Encoder/decoder เป็นสูตรคงที่: r = y/(baseline + offset), offset = [0.01 mm, 0.01 mm, 1 percentage point]; zero atom + 32 positive bins ช่วง (0,2] ต่อ target. inverse หลักใช้ midpoint จึงไม่มี noise generator เพิ่ม
-numeric input evidence ใช้ centers/bandwidth ที่ประกาศคงที่ก่อนประเมิน ไม่ได้ fit จาก X หรือ Y
+The input still has 7 fields covering demographics and baseline measurements. The outputs are R0, R1, and R6 at months 1, 2, 3, 5, and 8.
+The fixed codec uses r = y/(baseline + offset), with offset = [0.01 mm, 0.01 mm, 1 percentage point]. Each target has a zero atom and 32 positive bins in (0,2]. The default inverse uses bin midpoints and adds no noise.
+Numeric input evidence uses centers and bandwidths fixed before evaluation, with no fitting to X or Y.
 
-## 2. ผล held-out ที่ต้องใช้รายงาน
+## 2. Held-out results
 - 26 independent mock subjects, 78 person-site rows; 1,107 observed / 63 missing cells
-- 3 subject folds × 3 partitions; ทุก site ของคนเดียวกันอยู่ fold เดียวกัน
+- 3 subject folds × 3 partitions. All sites for a subject stay in the same fold.
 - CRPS = {summary.CRPS:.6f}; Energy = {summary.Energy:.6f}; Variogram = {summary.Variogram:.6f}
 - MAE (normalized) = {summary.MAE:.6f}; Coverage90 = {summary.Coverage90:.2%}; Width90 (normalized) = {summary.Width90:.6f}
 - TrajectoryEnergy (diagnostic) = {summary.TrajectoryEnergy:.6f}
-- Coverage90 {coverage_text}. พิจารณา Coverage คู่กับ Width และ CRPS ไม่ใช่เร่งให้ width กว้างเพื่อให้ coverage สูง
-- จุดที่ CRPS ต่ำสุดคือ {info['best_site']}; สูงสุดคือ {info['highest_loss_site']}. นี่คือความยากของแต่ละ site ภายใน TNBM เดียว ไม่ใช่การเปรียบเทียบโมเดล
-- Periorbital: CRPS {per.CRPS:.4f}, Coverage90 {per.Coverage90:.1%}; rejuvenation: CRPS {rej.CRPS:.4f}, Coverage90 {rej.Coverage90:.1%}. Undercoverage ไม่ได้เท่ากันทุก site จึงควรเริ่มตรวจ periorbital ก่อน
-- อายุ 50–60 ปี: CRPS {older.CRPS:.4f} (N={int(older.n_subjects)}); อายุ 40–49 ปี: {middle.CRPS:.4f} (N={int(middle.n_subjects)}). กลุ่มอายุมากยังมี residual difficulty สูงกว่าใน mock นี้ ไม่ใช่หลักฐานผลของอายุในคนจริง
-- Fitzpatrick III: CRPS {three.CRPS:.4f} (N={int(three.n_subjects)}); V: {five.CRPS:.4f} (N={int(five.n_subjects)}). ความต่างเด่นแต่ N น้อย และข้อมูล mock ถูกออกแบบให้มี demographic stress effects
-- หญิง/ชาย: CRPS {female.CRPS:.4f}/{male.CRPS:.4f}; Coverage90 {female.Coverage90:.1%}/{male.Coverage90:.1%}. Coverage ใกล้กันไม่ได้แปลว่า point/distribution errors เท่ากัน
+- Coverage90 {coverage_text}. Interpret coverage alongside interval width and CRPS to distinguish well-calibrated forecasts from intervals that achieve coverage by being wide.
+- CRPS is lowest for {info['best_site']} and highest for {info['highest_loss_site']}. These scores reflect how difficult each site is for the same TNBM.
+- Periorbital has CRPS {per.CRPS:.4f} and Coverage90 {per.Coverage90:.1%}. Rejuvenation has CRPS {rej.CRPS:.4f} and Coverage90 {rej.Coverage90:.1%}. Start by investigating periorbital, where undercoverage is more pronounced.
+- CRPS is {older.CRPS:.4f} at ages 50–60 (N={int(older.n_subjects)}) and {middle.CRPS:.4f} at ages 40–49 (N={int(middle.n_subjects)}). The model has more difficulty with the older group in this mock dataset. These results provide no evidence of age effects in real patients.
+- Fitzpatrick III has CRPS {three.CRPS:.4f} (N={int(three.n_subjects)}), and V has CRPS {five.CRPS:.4f} (N={int(five.n_subjects)}). The difference is pronounced, but the groups are small and the mock data deliberately include demographic stress effects.
+- Female and male subjects have CRPS {female.CRPS:.4f}/{male.CRPS:.4f} and Coverage90 {female.Coverage90:.1%}/{male.Coverage90:.1%}, respectively. Similar coverage can coexist with different point and distribution errors.
 
-สูตร scoring จาก v3 คงเดิม: train-only SD สำหรับ normalization, observed-only masks, per-visit Energy/sqrt(3), temporal Variogram p=0.5, subject-balanced aggregation. SD ของ scorer ไม่ใช่ parameter ของ predictor และไม่เข้า inference
+The scoring formulas from v3 carry over, including training-only SD for normalization, observed-only masks, per-visit Energy/sqrt(3), temporal Variogram with p=0.5, and subject-balanced aggregation. The SD belongs to the scorer and is used only during evaluation.
 
-## 3. หลังฝึก TNBM แล้วสุ่มอะไร
-สุ่มตาม sequential conditional probability ของ categorical codes ทั้ง 15 ค่า โดยคง prefix ที่สุ่มแล้วไว้ ใช้ marginal probability เพียงอย่างเดียวสุ่มแยกแต่ละค่าไม่ได้ เพราะจะทำลาย dependence ที่ TNBM เรียน
-ตัวอย่าง final-fit case 8: marginal exact เทียบกับความถี่จาก 20,000 draws คลาดเคลื่อนสูงสุด {max_gap:.4f} probability units. เป็นการตรวจ sampler ไม่ใช่ held-out prediction accuracy
-ผลรวม log ของ sequential probabilities ตรงกับ exact conditional log probability ภายใน numerical tolerance ใน validation checks
+## 3. Sampling after TNBM training
+Sample the categorical codes for all 15 targets using sequential conditional probabilities. Retain the sampled prefix at each step. Independent sampling from the marginals would discard the dependence the TNBM learned.
+For Case 8 under the final fit, the maximum discrepancy between the exact marginals and frequencies from 20,000 draws is {max_gap:.4f} probability units. This measures sampler fidelity to the fitted distribution. Held-out predictive accuracy is assessed separately.
+The validation checks confirm that the sum of the log sequential probabilities matches the exact conditional log probability within numerical tolerance.
 
-## 4. สิ่งที่อธิบายคุณภาพผลได้
-- Fixed quantization มีค่า round-trip MAE สูงสุดเมื่อแยก site: R0 {info['max_quantization_MAE_R0']:.5f} mm, R1 {info['max_quantization_MAE_R1']:.5f} mm, R6 {info['max_quantization_MAE_R6']:.3f} pp. ค่านี้วัดข้อมูลที่ codec สูญเสียจาก observed values ไม่ใช่ test prediction score หรือ strict error floor ของทุกสถิติ
-- ไม่มี observed ratio เกิน fixed range ในข้อมูลชุดนี้ แต่ deployment ต้องตรวจใหม่ ไม่ควรเงียบเมื่อเกิด overflow
-- R1 ถูก cap ที่ R0 ใน {info['mean_R1_projection_fraction']:.2%} ของ sampled record-draw-visits โดยเฉลี่ย. การ cap เปลี่ยน distribution จาก raw Born codes และอาจเพิ่ม dependence ระหว่าง R0/R1 จึงแยก audit ก่อน/หลังไว้
-- Mean absolute correlation gap ของ 15 targets แบบ off-diagonal = {info['correlation_mean_abs_gap']:.4f}. คำนวณในแต่ละ site บน observed paired support และเฉลี่ย generated cohorts; ไม่ใช้ correlation ของ predictive medians แทน distribution correlation
-- Optimizer success flag {info['cv_optimizer_successes']}/{len(opt)} outer fits; ถึง budget {info['cv_budget_reached']}/{len(opt)} fits. Budget exhausted ไม่เท่ากับ numerical failure หรือพิสูจน์ convergence; ดู training histories และ terminal NLL
-- Monte Carlo diagnostic ที่ weights คงเดิม: CRPS จาก 256 เป็น 1,024 draws เปลี่ยน {float(sens.loc[sens.n_draws==256,'CRPS'].iloc[0]):.6f} → {float(sens.loc[sens.n_draws==1024,'CRPS'].iloc[0]):.6f} ใน fold แรก. ผลนี้ชี้ว่าการเพิ่ม draws ช่วยเรื่อง Monte Carlo ได้เล็กน้อย แต่ไม่ได้แก้ distribution ที่เรียนรู้หรือสร้างข้อมูลจริงเพิ่ม
-- 33^15 future code combinations ใหญ่เกิน enumerate แต่ MPS contraction ใช้ bond จำกัดแทน. ข้อมูลเพียง 26 subjects ยังจำกัดการเรียน distribution สูงมิติ การสุ่มเพิ่มไม่เพิ่ม independent evidence
+## 4. Diagnostics for interpreting the results
+- The largest within-site round-trip MAE from fixed quantization is {info['max_quantization_MAE_R0']:.5f} mm for R0, {info['max_quantization_MAE_R1']:.5f} mm for R1, and {info['max_quantization_MAE_R6']:.3f} pp for R6. This measures detail the codec loses from observed values. It provides neither a held-out prediction score nor a strict error floor for every statistic.
+- Every observed ratio falls within the fixed range in this dataset. Recheck the range on deployment data and surface any overflow.
+- On average, the projection caps R1 at R0 in {info['mean_R1_projection_fraction']:.2%} of sampled record-draw-visits. The cap changes the distribution implied by the raw Born codes and can increase dependence between R0 and R1. The audit checks before and after projection.
+- The mean absolute off-diagonal correlation gap across 15 targets is {info['correlation_mean_abs_gap']:.4f}. The calculation uses paired observations within each site and averages correlations across generated cohorts to assess distributional dependence. Correlations of predictive medians answer a different question.
+- The optimizer reported success for {info['cv_optimizer_successes']}/{len(opt)} outer fits and reached the budget for {info['cv_budget_reached']}/{len(opt)}. Reaching the budget leaves convergence unresolved and carries no implication of numerical failure. Review the training histories and final NLL.
+- With the same weights, increasing draws from 256 to 1,024 in the first fold moved CRPS from {float(sens.loc[sens.n_draws==256,'CRPS'].iloc[0]):.6f} to {float(sens.loc[sens.n_draws==1024,'CRPS'].iloc[0]):.6f}. More draws can modestly reduce Monte Carlo error. The learned distribution and the amount of real data stay the same.
+- Enumerating 33^15 future code combinations is impractical. MPS contractions use a limited bond dimension to avoid enumeration. Learning a high-dimensional distribution from 26 subjects remains difficult. Additional draws provide no additional independent evidence.
 
-## 5. อ่านกราฟอย่างไร
-1. Pipeline: สีฟ้าคือ flow; จุดที่มี trainable parameter มีแค่ TNBM
-2. Attendance: สีขาวคือไม่มี ground truth ไม่ใช่ค่าศูนย์
-3. Training: loss ลดแปลว่าอธิบาย train codes ดีขึ้น ไม่ใช่หลักฐาน generalization
-4. Trajectories: จุด observed mean เทียบ OOF predictive mean บนคนที่มีค่าจริงในเดือนนั้น; แถบเป็น predictive mixture 90% ไม่ใช่ confidence interval ของค่าเฉลี่ย
-5. Native errors: แยก mm กับ percentage points ช่วยบอกว่าจะปรับส่วนไหนของ target grid
-6. Calibration: ต่ำกว่าเส้น identity คือ undercoverage; ดูแยก outcome/เดือน
-7. Probability: ความถี่สุ่มตาม learned p ได้หรือไม่; ไม่ได้ตอบว่า p ถูกต้องกับคนใหม่หรือไม่
-8. Missing cases: การทำนายช่วงที่ไม่มี truth ทำได้ แต่ให้คะแนนความถูกต้องตรงนั้นไม่ได้
-9–11. Sex/Age/Fitzpatrick: เปรียบเทียบ observed/predicted ภายใน site และหน่วยเดียวกัน; กลุ่มย่อยเล็กและยังไม่ควรตีความเป็น clinical demographic effects
-12. Correlation: สีต่างใน generated-observed ชี้ dependence ที่ยังรักษาไม่ได้; paired support มีประมาณ 23–26 คน/site
-13. Quantization: แยก representation loss ออกจาก TNBM fitting error
-14. Sampling sensitivity: ใช้ TNBM weights เดิมและ prefixes ของ draws เดิม; จำนวน draws เปลี่ยนความคลาดเคลื่อน Monte Carlo ไม่ได้ฝึกใหม่
-15. Truth vs median: บอก bias/การหดเข้าค่ากลางของ individual forecasts; visits ไม่ใช่ independent samples
+## 5. Reading the figures
+1. **Pipeline.** Blue shows the flow. The TNBM contains the only trainable parameters.
+2. **Attendance.** White marks missing ground truth. Observed zeros are valid values.
+3. **Training.** Falling loss means the model assigns more probability to the training codes. Generalization requires held-out evaluation.
+4. **Trajectories.** Compare observed means and OOF predictive means over subjects with observations at that month. The bands show the central 90% of the predictive mixture. They describe predictive uncertainty, rather than uncertainty in the estimated mean.
+5. **Native errors.** Separate views for millimeters and percentage points help identify where the target grid may need adjustment.
+6. **Calibration.** Values below the identity line indicate undercoverage. Inspect each outcome and month.
+7. **Probability.** The audit checks whether the sampled frequencies follow the learned probabilities. Predictive accuracy on new subjects requires held-out evaluation.
+8. **Missing cases.** The model can forecast missing visits. Without ground truth, those forecasts cannot be scored.
+9–11. **Sex, age, and Fitzpatrick.** Compare observations and predictions within each site and unit. The small subgroups do not establish clinical demographic effects.
+12. **Correlation.** Color in the generated-minus-observed panel highlights dependencies the model has yet to preserve. Paired support is about 23–26 subjects per site.
+13. **Quantization.** The round trip isolates the loss due to the representation from error due to fitting the TNBM.
+14. **Sampling sensitivity.** This uses the same TNBM weights and prefixes of the same draws. Varying the draw count changes Monte Carlo error without retraining.
+15. **Truth vs. median.** The plot shows bias and shrinkage toward the center in individual forecasts. Visits for the same subject are dependent.
 
-## 6. พัฒนา TNBM ต่ออย่างไร
-ลำดับที่แนะนำ: ตรวจความละเอียดและ overflow ของ fixed bins → ดู train NLL/gradient/iteration budget → ตรวจ bond และลำดับ sites ที่เชื่อม input กับ future → regularization หรือ early stopping ด้วย inner subject folds → ตรวจ uncertainty/calibration/dependence
-ทั้งหมดเป็นทางเลือกสำหรับ TNBM เดิม การเปลี่ยน bond/steps/bins หรือ evidence constants ต้องล็อกใน inner validation แล้วใช้ outer test ใหม่ ไม่เลือกจาก outer scores ที่เผยแล้ว
-การเพิ่ม bins ลด quantization แต่เพิ่ม physical dimension และ data sparsity; เพิ่ม bond เพิ่ม expressive capacity/parameter count และโอกาส overfit; เพิ่ม steps อาจลด train lossแต่ไม่รับประกัน test score
-อาจลอง interleave fixed input-evidence sites กับ output sites ภายใน TNBM เพื่อรักษา conditioning ระยะไกล แต่ยังไม่ได้ทดลองในชุดนี้ จึงไม่อ้างว่า improve แล้ว
+## 6. Priorities for TNBM development
+Start by checking fixed-bin resolution and overflow. Review training NLL, gradients, and the iteration budget. Examine the bond dimension and the order of the sites that connect inputs to future outcomes. Use inner subject folds to test regularization or early stopping, then check uncertainty, calibration, and dependence.
+These options all retain the TNBM. Select bond dimension, steps, bins, or evidence constants in inner validation, then lock them before using a fresh outer test. Previously reported outer scores cannot be used for that selection.
+More bins reduce quantization error but increase physical dimension and sparsity. A larger bond dimension increases expressiveness, the number of parameters, and the risk of overfitting. More steps may reduce training loss without improving test scores.
+Interleaving fixed input-evidence sites with output sites may help preserve conditioning over longer distances. v4 did not test this change, so any improvement remains unverified.
 
-## 7. ข้อจำกัดที่ต้องรายงาน
-ข้อมูลเป็น synthetic mock ไม่ใช่ clinical validation. ไม่อ้าง treatment efficacy หรือ quantum computational advantage; ฝึกและสุ่มด้วย classical CPU tensor contractions. แบบจำลองทำนายแต่ละ site แยกตาม input ไม่ได้สร้าง joint distribution ข้ามสาม site ของผู้ป่วยคนเดียวกัน
-การ marginalize missing targets เป็น observed-data likelihood แต่ไม่ได้จำลอง attendance/missingness mechanism; ถ้าเป็น MNAR อาจยังมี bias. Baseline ต้องครบ. Fixed numeric grids อาจอิ่มตัวเมื่อนอกช่วงข้อมูลเดิม
-CV repeats แชร์ training data และ subjects เดิม; bootstrap intervals เป็น descriptive subject-cluster summaries ไม่ใช่ independent confirmatory CIs. ไม่เทียบตัวเลข v3 เพื่ออ้าง improvement เพราะ representation/predictive distribution เปลี่ยน
-Paired-t reproduction เก็บเป็น descriptive diagnostic ตาม v3 เท่านั้น ไม่ใช้สรุป clinical significance
+## 7. Limitations
+This synthetic mock experiment provides no clinical validation or evidence of treatment efficacy or quantum computational advantage. Training and sampling use classical CPU tensor contractions. The model conditions on each site's inputs separately and does not estimate a joint distribution across a subject's three sites.
+Marginalizing missing targets gives the observed-data likelihood without modeling attendance or the missingness mechanism. Bias can persist if data are missing not at random (MNAR). Baseline measurements must be complete. Fixed numeric grids may saturate outside the original data range.
+CV repeats share training data and subjects. The bootstrap intervals are descriptive summaries clustered by subject. Independent confirmatory inference would require separate evidence. Changes to the representation and predictive distribution prevent using the v3 scores to claim improvement.
+The reproduced paired t-tests follow v3 and serve only as descriptive diagnostics. They do not establish clinical significance.
 
-อ้างอิงหลักการ Born/MPS: Han et al. (2018), Unsupervised Generative Modeling Using Matrix Product States, https://arxiv.org/abs/1709.01662 ; DOI 10.1103/PhysRevX.8.031012. Conditional evidence, fixed clinical codec และ implementation นี้เป็นการออกแบบเฉพาะ v4 ไม่ใช่ผลการทดลองจากบทความ
+The Born/MPS approach follows Han et al. (2018), Unsupervised Generative Modeling Using Matrix Product States, https://arxiv.org/abs/1709.01662 (DOI 10.1103/PhysRevX.8.031012). The conditional evidence, fixed clinical codec, and implementation are specific to v4. They are separate from the experiments in the cited paper.
 '''
     (root/'results/Insights_TH.md').write_text(text,encoding='utf-8')
 

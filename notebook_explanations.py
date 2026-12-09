@@ -1,4 +1,4 @@
-"""Thai teaching expansion for the v4 notebook. Does not change the predictor.
+"""English teaching expansion for the v4 notebook. Does not change the predictor.
 
 The explanations follow the actual fixed codec, conditional MPS contractions,
 observed-data likelihood and sequential sampler implemented in trajectory_v4.
@@ -24,91 +24,91 @@ def enrich_notebook(cells, root):
     replacements={
     0:r'''
     # Rejurun Trajectory Lab v4 — TNBM only
-    ## คู่มืออ่านโมเดลตั้งแต่ข้อมูลหนึ่งแถวจนถึง trajectory ที่ทำนาย
+    ## A guide from one input record to a predicted trajectory
 
-    เป้าหมายคือทำความเข้าใจว่า **ข้อมูลเข้าแต่ละตัวเดินทางไปที่ไหน แต่ละขั้นคำนวณอะไร และผลที่ได้ใช้ทำอะไรต่อ** ไม่ต้องอ่าน source ทุกบรรทัดก่อนจึงจะเข้าใจภาพรวม
+    The guide traces **where each input goes, what each step computes, and how the result is used**. You can follow the workflow before reading the implementation line by line.
 
-    โมเดลรับ **demographics + baseline 7 fields** แล้วให้ predictive distribution ของ **R0 / R1 / R6 ในเดือน 1, 2, 3, 5, 8** โดยเรียนรู้เพียง TNBM tensors เท่านั้น Encoding, input evidence, inverse และ constraint เป็นสูตรคงที่ ไม่มี learned decoder
+    The model takes **7 demographic and baseline fields** and predicts a distribution over **R0, R1, and R6 at months 1, 2, 3, 5, and 8**. Training learns only the TNBM tensors. Encoding, input evidence, inverse decoding, and the constraint use fixed formulas, so no decoder is learned.
 
-    เอกสารนี้ใช้ **Case 8 / rejuvenation** เป็นตัวอย่างหลักตลอดบท: ชาย อายุ 20 ปี, Fitzpatrick III, baseline R0=0.359 mm, R1=0.026 mm, R6=13.9 percent. ตัวอย่างการคำนวณใช้ weights เดิมจริง ไม่ได้สร้าง ground truth เพิ่ม
+    The running example is **Case 8 / rejuvenation**, a 20-year-old male with Fitzpatrick type III and baseline R0=0.359 mm, R1=0.026 mm, and R6=13.9 percent. The calculations use the original fitted weights and preserve the recorded ground truth.
 
-    | สิ่งที่ควรรู้ก่อนเปิดดูผล | ความหมาย |
+    | What to know before reading the results | Details |
     |---|---|
-    | ข้อมูล | 26 independent synthetic mock subjects × 3 sites = 78 person-site records |
-    | ค่าที่มี / หาย | 1,107 observed target cells / 63 missing target cells |
-    | สิ่งที่ train | real MPS tensor entries 2,020 ค่า เมื่อ bond=2 |
-    | Notebook ค่าเริ่มต้น | โหลด weights และผล CV ที่รันไว้; `RUN_CV=False`, `RETRAIN_FINAL=False` |
-    | การทำนาย | ไม่ต้อง train ใหม่ต่อคน และไม่รับ future truth เป็น input |
-    | ขอบเขต | เป็น synthetic-mock research; ยังไม่ใช่ clinical validation หรือหลักฐาน quantum computational advantage |
+    | Data | 26 independent synthetic mock subjects × 3 sites = 78 person-site records |
+    | Observed and missing values | 1,107 observed target cells / 63 missing target cells |
+    | Trainable parameters | 2,020 real MPS tensor entries at bond dimension 2 |
+    | Notebook defaults | Load the fitted weights and cached CV results with `RUN_CV=False` and `RETRAIN_FINAL=False` |
+    | Prediction | Reuse the fitted model for each subject with baseline inputs and demographics only |
+    | Scope | Synthetic mock research with no clinical validation or evidence of quantum computational advantage |
 
-    **วิธีอ่าน:** อ่านภาพรวมกับตารางตัวแปรก่อน แล้วตาม Case 8 ในบท 1 → 2 → 3 → 4 → 7. บท 5–6 อธิบายการตรวจความถูกต้องและแยก train/test. บท 8–10 อธิบายวิธีประเมินและตีความ. สมการ MPS แบบละเอียดมีไว้ให้ย้อนตรวจการคำนวณจริง
+    Start with the overview and variable tables. Follow Case 8 through sections 1, 2, 3, 4, and 7. Sections 5–6 cover correctness checks and the train/test split. Sections 8–10 explain evaluation and interpretation. Use the detailed MPS equations to trace the calculations.
     ''',
     1:r'''
-    ## 1. เริ่มจากไฟล์ข้อมูล: หนึ่งแถวคืออะไร และจะทำนายช่วงไหน
+    ## 1. Reading the data records and forecast horizons
 
-    **หนึ่ง record คือหนึ่งคนในหนึ่ง site/project** ไม่ใช่หนึ่งคนอิสระใหม่: Case 8 จะมีหนึ่งแถว rejuvenation, หนึ่งแถว periorbital และหนึ่งแถว acne_scar. อายุ เพศ และ Fitzpatrick เป็นของคนเดียวกัน แต่ baseline และ outcomes อาจต่างกันตาม site
+    **One record represents one subject at one site or project.** Case 8 has one row each for rejuvenation, periorbital, and acne_scar. Age, sex, and Fitzpatrick type describe the same subject, while baseline measurements and outcomes can differ by site.
 
-    ### 1.1 แกนเวลา: เริ่มนับจาก baseline
+    ### 1.1 Time axis measured from baseline
 
-    | ชื่อใน CSV | เดือนจาก baseline | ความหมายใน protocol | เป็น predictive input หรือ target |
+    | CSV label | Months from baseline | Protocol event | Role in the model |
     |---|---:|---|---|
-    | `BL` | 0 | baseline / session แรก | baseline input |
-    | `S2` | 1 | session ที่ 2 | target horizon ที่ 1 |
-    | `S3` | 2 | session ที่ 3 / complete treatment | target horizon ที่ 2 |
-    | `FU1` | 3 | 1 เดือนหลัง complete treatment | target horizon ที่ 3 |
-    | `FU3` | 5 | 3 เดือนหลัง complete treatment | target horizon ที่ 4 |
-    | `FU6` | 8 | 6 เดือนหลัง complete treatment | target horizon ที่ 5 |
+    | `BL` | 0 | Baseline / first session | Baseline input |
+    | `S2` | 1 | Second session | Target horizon 1 |
+    | `S3` | 2 | Third session / completion of treatment | Target horizon 2 |
+    | `FU1` | 3 | 1 month after treatment completion | Target horizon 3 |
+    | `FU3` | 5 | 3 months after treatment completion | Target horizon 4 |
+    | `FU6` | 8 | 6 months after treatment completion | Target horizon 5 |
 
-    ดังนั้นเดือน `[1,2,3,5,8]` **ไม่ได้หมายถึงทุกเดือนหลังฉีดครบ** แต่เป็นเดือนจาก baseline. ข้อมูลไม่ได้มี target เดือน 4,6,7 และโมเดลนี้ไม่ได้ฝึก continuous-time interpolation
+    The forecast months `[1,2,3,5,8]` are **measured from baseline**, including the treatment visits listed above. The data contain no targets at months 4, 6, or 7, and the model was trained only at the given horizons, without continuous-time interpolation.
 
-    ### 1.2 Input contract: รู้เพียง 7 fields ตอนเริ่มต้น
+    ### 1.2 The 7 fields available at baseline
 
-    | Python column | ตัวแปร | หน่วย / ค่าที่รับ | ตัวอย่าง Case 8 | นำไปใช้ที่ไหน |
+    | Python column | Variable | Units or accepted values | Case 8 example | Use |
     |---|---|---|---|---|
-    | `age_baseline_years` | อายุเริ่มต้น | ปี | 20 | fixed numeric evidence |
-    | `sex` | เพศ | M / F | M | hard categorical evidence |
+    | `age_baseline_years` | Baseline age | Years | 20 | Fixed numeric evidence |
+    | `sex` | Sex | M / F | M | Hard categorical evidence |
     | `Fitzpatrick` | skin-type category | III / IV / V | III | hard categorical evidence |
     | `group` | site/project | rejuvenation / periorbital / acne_scar | rejuvenation | hard categorical evidence |
-    | `R0_BL_mm` | $b_{i0}$ | mm | 0.359 | numeric evidence และ inverse scale ของ R0 |
-    | `R1_BL_mm` | $b_{i1}$ | mm | 0.026 | numeric evidence และ inverse scale ของ R1 |
-    | `R6_BL_pct` | $b_{i2}$ | percent | 13.9 | numeric evidence และ inverse scale ของ R6 |
+    | `R0_BL_mm` | $b_{i0}$ | mm | 0.359 | Numeric evidence and inverse scale for R0 |
+    | `R1_BL_mm` | $b_{i1}$ | mm | 0.026 | Numeric evidence and inverse scale for R1 |
+    | `R6_BL_pct` | $b_{i2}$ | percent | 13.9 | Numeric evidence and inverse scale for R6 |
 
-    R0/R1/R6 ใน notebook คือชื่อตัวแปรผลวัดตาม data contract ของ mock นี้. **R6=13.9 หมายถึง 13.9%** ไม่ใช่ 0.139; error 1 หน่วยของ R6 คือ 1 percentage point (pp). ไม่ cap R6 ที่ 100 เพราะ contract ของ mock นี้อนุญาตค่ามากกว่า 100
+    R0, R1, and R6 are the outcome names in the mock data contract. The proportion 0.139 is stored as **R6=13.9** to represent 13.9%. An error of 1 R6 unit is 1 percentage point (pp). The mock contract allows values above 100, so the decoder applies no cap at 100.
 
-    ### 1.3 แยกข้อมูลออกเป็นสามส่วนด้วย `table_arrays()`
+    ### 1.3 The three outputs of `table_arrays()`
 
-    | ผลลัพธ์ | ชนิด / shape | ความหมาย | ใช้ตอนใด |
+    | Output | Type and shape | Meaning | Use |
     |---|---|---|---|
-    | `X` | DataFrame `(78,7)` | baseline + demographic inputs | train และ inference |
-    | `Y` | array `(78,5,3)` | future labels; NaN ถ้าไม่มี follow-up | train และ evaluation เท่านั้น |
-    | `subject_id` | array `(78,)` | ตัวเชื่อมว่า record ไหนเป็นคนเดียวกัน | split / audit; ไม่เป็น predictor feature |
+    | `X` | DataFrame `(78,7)` | Baseline and demographic inputs | Training and inference |
+    | `Y` | Array `(78,5,3)` | Future labels, with NaN for missing follow-up | Training and evaluation only |
+    | `subject_id` | Array `(78,)` | Links records for the same subject | Splitting and auditing only |
 
-    `Y[i,t,k]` หมายถึง record ที่ `i`, target month index `t`, outcome index `k`. Month index 0,1,2,3,4 ตรงกับเดือน 1,2,3,5,8; outcome index 0,1,2 ตรงกับ R0,R1,R6
+    `Y[i,t,k]` indexes record `i`, target month index `t`, and outcome index `k`. Month indices 0, 1, 2, 3, and 4 correspond to months 1, 2, 3, 5, and 8. Outcome indices 0, 1, and 2 correspond to R0, R1, and R6.
 
-    **สิ่งที่ต้องแยกให้ได้:** การมี `Y` ในไฟล์สำหรับ train/score ไม่ได้แปลว่าโมเดลใช้ `Y` ของคนใหม่ตอนทำนาย. การทำนายจะเรียก `model.impute(X_new, ...)` ด้วย `X_new` เท่านั้น
+    The training and scoring code uses `Y`. To predict for a new subject, call `model.impute(X_new, ...)` with `X_new` alone.
 
-    Cell ถัดไป unpack source, mock data, weights และ cached results ที่ฝังไว้ลง `Rejurun_v4_notebook_run`. `WORK` คือ path ของโฟลเดอร์นี้; `PAYLOAD` คือ bundle สำหรับพกไฟล์ ไม่ใช่ตัวแปรทางสถิติและไม่เป็น predictive input. Bootstrap cell ถูกย่อไว้เพื่อให้ตามบทเรียนง่าย
+    The next cell unpacks the embedded source, mock data, weights, and cached results into `Rejurun_v4_notebook_run`. `WORK` is the path to that folder. `PAYLOAD` is the file bundle and is used only for setup. The bootstrap cell is collapsed to keep the walkthrough easy to follow.
     ''',
     4:r'''
-    ## 2. จาก input เป็นสิ่งที่ TNBM อ่านได้
+    ## 2. Converting input fields into TNBM evidence
 
-    **รับเข้า:** `X` ที่ตรวจแล้วว่ามี 7 fields ครบ → **ทำ:** แปลงแต่ละ field เป็น evidence vector ด้วยสูตรคงที่ → **ได้:** list ของ 7 evidence arrays. ตอนนี้ยังไม่มีการทำนาย outcome และไม่มีการ fit อะไร
+    After validating that `X` contains all 7 fields, apply the fixed formula to convert each field into an evidence vector. This produces a list of 7 evidence arrays before any fitting or outcome prediction.
 
-    ### 2.1 Evidence vector คืออะไร
+    ### 2.1 Evidence vectors
 
-    $e_j(s;x)$ เป็นน้ำหนักที่ input field ลำดับ $j$ ให้กับ categorical state $s$ ภายใน context site. ใช้มันกำหนดเงื่อนไขให้ TNBM ว่าเรากำลังถามถึงคนที่มี input แบบใด
+    $e_j(s;x)$ is the weight that input field $j$ assigns to categorical state $s$ at its context site. These weights specify the inputs on which to condition the TNBM.
 
-    - **Hard evidence:** บอก category ที่ทราบแน่นอน. `group=rejuvenation` ตามลำดับ `[rejuvenation,periorbital,acne_scar]` ได้ `[1,0,0]`; `sex=M` ตาม `[M,F]` ได้ `[1,0]`
-    - **Soft numeric evidence:** ตัวเลขจริง เช่นอายุ 20 หรือ R0=0.359 ถูกเขียนเป็นน้ำหนักบน fixed centers 5 จุด. ช่วยให้ตัวเลขใกล้กันให้ input representation ใกล้กัน แทนการตัดเป็น category แบบกระโดดทันที
+    - **Hard evidence** specifies a known category. `group=rejuvenation` gives `[1,0,0]` in the order `[rejuvenation,periorbital,acne_scar]`, and `sex=M` gives `[1,0]` in the order `[M,F]`.
+    - **Soft numeric evidence** represents a number such as age 20 or R0=0.359 as weights over 5 fixed centers. Nearby values receive similar representations without abrupt category boundaries.
 
     | Numeric input $x_j$ | Fixed centers $\mu_{ja}$ | Fixed width $h_j$ |
     |---|---|---:|
-    | อายุ | 20,30,40,50,60 ปี | 10 ปี |
+    | Age | 20,30,40,50,60 years | 10 years |
     | baseline R0 | 0,.25,.50,.75,1.00 mm | .15 mm |
     | baseline R1 | 0,.125,.250,.375,.500 mm | .08 mm |
     | baseline R6 | 0,40,80,120,160 percent | 25 pp |
 
-    นิยาม $a$ เป็นดัชนีของ center และ $w_{ja}$ เป็นน้ำหนักก่อน normalize:
+    Let $a$ index the centers and $w_{ja}$ denote the weights before normalization.
 
     $$
     \ell_{ja}=-\frac12\left(\frac{x_j-\mu_{ja}}{h_j}\right)^2,\qquad
@@ -116,35 +116,35 @@ def enrich_notebook(cells, root):
     e_j(a;x)=\frac{w_{ja}}{\sum_b w_{jb}}.
     $$
 
-    `logw -= logw.max(...)` ช่วยความเสถียรของตัวเลข; floor -28 ป้องกันน้ำหนักเล็กจนหาย. ทั้งสองขั้นเป็นการคำนวณ ไม่ใช่ parameter ที่ train
+    Subtracting the maximum with `logw -= logw.max(...)` improves numerical stability. The floor of -28 keeps very small weights from vanishing. Both steps are fixed computations.
 
-    **ตัวอย่างอายุ 20 ปี:** evidence ประมาณ `[0.570350,0.345935,0.077188,0.006336,0.000191]`. น้ำหนักมากสุดอยู่ที่ center 20 แต่ยังส่งน้ำหนักให้ center ใกล้เคียง. ตัวเลขนี้ไม่ได้หมายความว่าอายุคนไข้ไม่แน่นอน หรือมีโอกาส 34.6% ที่คนไข้จะอายุ 30; เป็น fixed feature representation ของเลข 20 เท่านั้น
+    **Age 20 example.** The evidence is approximately `[0.570350,0.345935,0.077188,0.006336,0.000191]`. The largest weight is at center 20, with smaller weights at nearby centers. These are features for the known age of 20. For instance, the 34.6% weight at center 30 belongs to the encoding and carries no uncertainty about the subject's age.
 
-    Centers/width ไม่ได้เรียนจาก outcome และไม่ได้ใช้ donor outcomes. ส่วนนี้จึงไม่มี `fit()`, regression coefficients หรือ learned feature scales
+    The centers and widths are fixed independently of the outcomes. This step uses no donor outcomes, `fit()`, regression coefficients, or learned feature scales.
 
-    ### 2.2 TNBM เก็บอะไรไว้ใน weights
+    ### 2.2 The tensor weights
 
-    TNBM ใช้ **Matrix Product State (MPS)** คือชุด tensor ที่ต่อกันเป็น chain. คำว่า site ใน MPS หมายถึงตำแหน่งใน chain; ต่างจาก `group` ซึ่งหมายถึง clinical site/project
+    The TNBM uses a **matrix product state (MPS)**, a chain of tensors. In this section, an MPS site is a position in that chain. The data column `group` identifies the clinical site or project.
 
-    | คำศัพท์ | ความหมายใน v4 |
+    | Term | Meaning in v4 |
     |---|---|
-    | physical state | category ที่ตำแหน่งหนึ่งใน chain เลือกได้ |
-    | physical dimension $q_\ell$ | จำนวน categories ณ chain site $\ell$ |
-    | bond index $\alpha_\ell$ | ดัชนีภายในที่เชื่อม tensor สองตัว; ไม่ใช่ patient ID หรือ outcome |
-    | bond dimension $\chi$ | ขนาดของดัชนีภายใน; ค่า 2 จำกัด capacity/dependence ที่ chain ส่งต่อได้ |
-    | tensor $A^{[\ell]}$ | array shape $(\chi_{\ell-1},q_\ell,\chi_\ell)$; entries เป็นค่าที่ train |
-    | $\theta$ | vector ที่ flatten tensor entries ทุก site รวมกัน |
+    | Physical state | A category available at one position in the chain |
+    | Physical dimension $q_\ell$ | Number of categories at chain site $\ell$ |
+    | Bond index $\alpha_\ell$ | Internal index connecting two neighboring tensors, independent of patient IDs and outcomes |
+    | Bond dimension $\chi$ | Size of the internal index. A value of 2 limits the capacity and dependence the chain can represent. |
+    | Tensor $A^{[\ell]}$ | Array of shape $(\chi_{\ell-1},q_\ell,\chi_\ell)$ whose entries are trained |
+    | $\theta$ | Vector containing the flattened tensor entries from every site |
 
-    ลำดับ chain คือ **7 context sites ก่อน**: group, sex, Fitzpatrick, age, baseline R0,R1,R6; แล้วตามด้วย **15 future sites** เรียงเดือนก่อนและ outcome ภายในเดือน:
+    The chain starts with **7 context sites** in the order group, sex, Fitzpatrick, age, and baseline R0, R1, and R6. The **15 future sites** follow, ordered first by month and then by outcome.
 
     $$
     (R0_1,R1_1,R6_1;\ R0_2,R1_2,R6_2;\ R0_3,R1_3,R6_3;\
      R0_5,R1_5,R6_5;\ R0_8,R1_8,R6_8).
     $$
 
-    ดังนั้น $L=22$, $q_{1:7}=(3,2,3,5,5,5,5)$, $q_{8:22}=33$. ขอบ chain มี bond dimension 1; ภายในมี bond=2. จำนวน tensor entries คือ $\sum_{\ell=1}^{22}\chi_{\ell-1}q_\ell\chi_\ell=2020$. เป็นจำนวน entries ที่ optimize ไม่ใช่จำนวน degrees of freedom อิสระหลังหัก gauge redundancy
+    Thus $L=22$, $q_{1:7}=(3,2,3,5,5,5,5)$, and $q_{8:22}=33$. The boundary bond dimensions are 1 and the internal bond dimension is 2. The number of optimized tensor entries is $\sum_{\ell=1}^{22}\chi_{\ell-1}q_\ell\chi_\ell=2020$. This count includes gauge redundancy, so it can exceed the number of independent degrees of freedom.
 
-    เมื่อเลือก state $s_\ell$ ที่แต่ละ site จะได้ slice $A^{[\ell]}(s_\ell)$ เป็น matrix และคูณตลอด chain ได้ scalar amplitude:
+    Choosing a state $s_\ell$ at each site selects a matrix slice $A^{[\ell]}(s_\ell)$. Multiplying these matrices along the chain gives a scalar amplitude.
 
     $$
     \psi_\theta(\mathbf h,\mathbf c)
@@ -152,29 +152,29 @@ def enrich_notebook(cells, root):
      A^{[8]}(c_1)\cdots A^{[22]}(c_{15}).
     $$
 
-    $\mathbf h$ คือ context-state indices ภายใน representation; $\mathbf c$ คือ future codes 15 ตัว. Amplitude อาจติดลบได้ แต่ Born mass $|\psi|^2$ ไม่ติดลบ. v4 ใช้ real tensors และ classical CPU contractions; ไม่มี EVS หรือ quantum hardware และแต่ละ outcome site ไม่ใช่ qubit หนึ่งตัว เพราะมี 33 states
+    $\mathbf h$ contains the context-state indices and $\mathbf c$ contains the 15 future codes. The amplitude may be negative, while the Born mass $|\psi|^2$ is always nonnegative. v4 uses real tensors and classical CPU contractions without EVS or quantum hardware. Each outcome site has 33 states, beyond the two states of a single qubit.
     ''',
     6:r'''
-    ## 3. ฝั่งฝึก: แปลง future truth เป็น codes ด้วย fixed codec
+    ## 3. Training targets and the fixed codec
 
-    **รับเข้า:** baseline $b_{ik}$, observed future value $y_{itk}$, observed mask $M_{itk}$ → **ทำ:** scale เทียบ baseline และแบ่ง bins → **ได้:** code array `C.shape=(N,5,3)` พร้อม audit counts. ขั้นนี้ยังไม่ได้เรียน probability
+    The codec takes the baseline $b_{ik}$, observed future value $y_{itk}$, and observation mask $M_{itk}$. It scales the observations relative to baseline and bins them, producing a code array `C.shape=(N,5,3)` and audit counts. The codec itself learns no probabilities.
 
-    ### 3.1 ทำไมใช้ baseline-relative ratio
+    ### 3.1 Baseline-relative ratios
 
-    คนที่ baseline ต่างกันอาจมีค่าทำนายคนละสเกล. v4 เขียน outcome เป็นสัดส่วนเทียบ baseline ของ record นั้น:
+    Subjects with different baselines may have predictions on different scales. v4 expresses each outcome relative to the baseline for its record.
 
     $$
     r_{itk}=\frac{y_{itk}}{b_{ik}+u_k},\qquad
     (u_0,u_1,u_2)=(0.01\ {\rm mm},0.01\ {\rm mm},1\ {\rm pp}).
     $$
 
-    $u_k$ คือ **fixed offset** ที่หน่วยตรงกับ outcome ช่วยให้ตัวหารไม่เป็นศูนย์เมื่อ baseline เล็ก/เป็นศูนย์. ไม่ใช่ uniform random variable และไม่ใช่ learned noise. Ratio $r$ ไม่มีหน่วย; ค่า native $y$ และ baseline $b$ มีหน่วย
+    $u_k$ is a **fixed offset** in the same unit as the outcome. It keeps the denominator nonzero when the baseline is small or zero. The offset is deterministic and uses no uniform draw or learned noise. The ratio $r$ is unitless, while the native value $y$ and baseline $b$ carry units.
 
-    ข้อดี: ไม่มี learned scaling/decoder และ inverse เป็นเพียงการคูณ. ข้อจำกัด: distribution ของ ratio ยังต้องเรียนจากข้อมูล, baseline เล็กอาจทำให้ ratio ไวต่อความคลาดเคลื่อน, fixed range อาจไม่ครอบคลุมข้อมูลใหม่
+    The fixed scaling needs no learned decoder, and inversion requires only multiplication. The model still needs to learn the ratio distribution from data. Small baselines can make the ratio sensitive to error, and the fixed range may fail to cover new data.
 
-    ### 3.2 กำหนด bins และความหมายของ code ให้ชัด
+    ### 3.2 Bin boundaries and code meanings
 
-    กำหนด $K=32$ positive bins, ratio upper bound $\rho_{\max}=2$, ความกว้าง $\Delta r=\rho_{\max}/K=0.0625$:
+    Use $K=32$ positive bins with an upper ratio bound of $\rho_{\max}=2$ and a width of $\Delta r=\rho_{\max}/K=0.0625$.
 
     $$
     C_{itk}=\begin{cases}
@@ -185,15 +185,15 @@ def enrich_notebook(cells, root):
     \end{cases}
     $$
 
-    | ค่า code | ความหมาย | เป็นหนึ่งใน 33 physical states หรือไม่ |
+    | Code | Meaning | Role among the 33 physical states |
     |---:|---|---|
-    | -1 | ไม่มี observed target | ไม่เป็น state; ใช้ all-ones evidence |
-    | 0 | observed value เท่ากับศูนย์จริง | ใช่: zero atom |
-    | 1–32 | positive ratio อยู่ใน bin นั้น | ใช่ |
+    | -1 | Target is unobserved | Missing-value sentinel outside the state space. Use all-ones evidence. |
+    | 0 | Observed value is exactly zero | Zero atom |
+    | 1–32 | Positive ratio within the corresponding bin | Positive-bin state |
 
-    Positive bins ใช้ขอบล่างรวม/ขอบบนไม่รวมตาม `floor`, ยกเว้นขอบ $\rho_{\max}=2$ ถูกเก็บใน bin 32. Code 1 ใช้กับ (0<r<0.0625); $r=0$ แยกเป็น atom 0. ค่าเกิน 2 ถูก clip ที่ bin สุดท้ายใน implementation และนับ `overflow_cells`; ต้องตรวจ audit นี้ก่อนใช้กับข้อมูลใหม่. ชุดปัจจุบัน overflow=0
+    The `floor` operation includes lower bin boundaries and excludes upper boundaries, with $\rho_{\max}=2$ included in bin 32. Code 1 covers $0<r<0.0625$ and $r=0$ has its own atom at code 0. The implementation clips ratios above 2 to the last bin and records them in `overflow_cells`. Check that audit before using the codec on new data. The current dataset has zero overflow cells.
 
-    ### 3.3 ตัวอย่าง truth ของ Case 8, เดือน 1, R0
+    ### 3.3 Observed R0 for Case 8 at month 1
 
     $$
     b=0.359,\quad y=0.165,\quad b+u=0.369,\quad
@@ -201,20 +201,20 @@ def enrich_notebook(cells, root):
     C=1+\lfloor0.447154/0.0625\rfloor=8.
     $$
 
-    Code 8 คือ ratio bin ([0.4375,0.5)). ถ้า decode ที่ midpoint จะได้ $\hat r=0.46875$, $\hat y=0.46875(0.369)=0.17296875$ mm. ไม่เท่ากับ 0.165 พอดี เพราะ quantization ทิ้งรายละเอียดภายใน bin
+    Code 8 represents the ratio bin $[0.4375,0.5)$. Its midpoint gives $\hat r=0.46875$ and $\hat y=0.46875(0.369)=0.17296875$ mm. Quantization discards the original position within the bin, which accounts for the difference from 0.165 mm.
 
-    **นี่เป็นตัวอย่าง encoding ของ label เพื่อฝึก ไม่ใช่การทำนาย.** ตอนทำนายเราไม่รู้ 0.165; โมเดลต้องเลือก code จาก learned probability แทน และอาจสุ่มได้ code อื่น
+    **This example encodes an observed label for training.** At prediction time, the value 0.165 is unavailable. The model samples a code from its learned probabilities and may draw a different code.
 
-    Case 8 ไม่มี truth ในเดือน 3 และ 5 จึงได้ codes `[-1,-1,-1]` ของแต่ละเดือน. ห้ามเปลี่ยนเป็น `[0,0,0]` เพราะจะเปลี่ยน “ไม่ทราบค่า” เป็น “ทราบว่ามีค่าเป็นศูนย์”
+    Case 8 has missing ground truth at months 3 and 5, so each month has codes `[-1,-1,-1]`. Using `[0,0,0]` would incorrectly record all three outcomes as observed zeros.
     ''',
     8:r'''
-    ## 4. TNBM ฝึกอย่างไร: likelihood, missing data และ tensor contraction
+    ## 4. TNBM training with likelihood, missing data, and tensor contractions
 
-    **รับเข้า:** fixed input evidence และ observed-code evidence → **ทำ:** คำนวณ conditional negative log likelihood และ gradient → **ได้:** tensors $\theta$ ที่ทำให้ observed codes มี conditional probability สูงขึ้น
+    Training takes fixed input evidence and evidence for observed codes. It computes the conditional negative log likelihood and its gradient to fit tensors $\theta$ that assign higher conditional probability to the observed codes.
 
-    ### 4.1 แยก amplitude, unnormalized mass และ probability
+    ### 4.1 Amplitude, unnormalized mass, and probability
 
-    $|\psi_\theta(\mathbf h,\mathbf c)|^2$ เป็น nonnegative mass แต่ยังไม่ใช่ probability ที่รวม 1 จนกว่าจะ normalize. กำหนด evidence mass
+    $|\psi_\theta(\mathbf h,\mathbf c)|^2$ is nonnegative mass. To turn the masses into probabilities that sum to 1, first define the evidence mass.
 
     $$
     Z_\theta(e)=\sum_{\mathbf h,\mathbf c}
@@ -223,9 +223,9 @@ def enrich_notebook(cells, root):
      \qquad \mathbf s=(\mathbf h,\mathbf c).
     $$
 
-    $Z_\theta(e)$ เป็น scalar positive สำหรับ evidence ชุดหนึ่ง. ถ้า $e_\ell=1$ ทุก state ทุก site จะเป็น normalization mass ของ joint Born model. เมื่อเป็น soft numeric input evidence เรารวม **squared amplitudes ตาม context weights** ไม่ใช่บวก amplitudes ก่อนแล้วค่อย square ซึ่งจะเป็นอีกการคำนวณหนึ่ง
+    $Z_\theta(e)$ is a positive scalar for a set of evidence vectors. Setting $e_\ell=1$ at every state and site gives the normalization mass of the joint Born model. With soft numeric evidence, the formula **sums squared amplitudes weighted by the context**. Squaring a weighted sum of amplitudes would give a different quantity.
 
-    สำหรับ input $x_i$ กำหนด
+    For input $x_i$, the predictive distribution is
 
     $$
     p_\theta(\mathbf c\mid x_i)=
@@ -235,22 +235,22 @@ def enrich_notebook(cells, root):
                      \prod_{j=1}^{7}e_j(h_j;x_i)} .
     $$
 
-    จึงเป็น predictive distribution ที่ conditional บน fixed evidence representation ของ input ไม่ใช่การทำนาย age/sex/site ใหม่ และไม่มี outcome regression อีกชุด
+    This conditions predictions on the fixed evidence representation of the inputs. Age, sex, and site are given, and the TNBM is the sole outcome model.
 
-    ### 4.2 Missing targets: รวมทุกค่าที่เป็นไปได้แทนการเติม label
+    ### 4.2 Marginalizing missing target codes
 
-    Target evidence ที่ตำแหน่ง $a$ ของ future code ใช้
+    At future code position $a$, the target evidence is
 
     $$
     e^Y_{ia}(s)=\begin{cases}
-    \mathbf 1[s=C_{ia}],&\text{ถ้ามี observed code}\\
-    1,&\text{ถ้า target หาย}.
+    \mathbf 1[s=C_{ia}],&\text{if the code is observed}\\
+    1,&\text{if the target is missing}.
     \end{cases}
     $$
 
-    Observed code 8 ได้ one-hot vector มี 1 ตำแหน่งเดียว; observed zero ได้ one-hot ที่ state 0; missing ได้ `[1,1,...,1]` ครบ 33 ตำแหน่ง. All-ones เป็น **คำสั่งให้ sum over categories** ไม่ใช่การยืนยันว่า outcome missing มี uniform distribution หลัง condition ทุกอย่างแล้ว
+    Observed code 8 gives a one-hot vector with a single 1 at state 8. An observed zero puts the 1 at state 0. A missing target gives `[1,1,...,1]` across all 33 states. All-ones evidence **sums over the possible categories** and allows their conditional probabilities to differ.
 
-    กำหนด $\mathcal O_i$ เป็นเซต targets ที่สังเกตได้. Likelihood ของสิ่งที่สังเกตคือ
+    Let $\mathcal O_i$ be the set of observed targets. The likelihood of the observed codes is
 
     $$
     P_i=p_\theta(C_{i,\mathcal O_i}\mid x_i)
@@ -260,11 +260,11 @@ def enrich_notebook(cells, root):
            {Z_\theta(e(x_i),\mathbf1_{\mathrm{future}})} .
     $$
 
-    Case 8 มี 6 cells หายในเดือน 3/5. เราไม่ต้องเลือก truth สมมติจาก $33^6$ possibilities แต่ให้ contraction รวมทั้งหมด. ถ้าไม่มี observed targets เลย numerator=denominator, $P_i=1$, $-\log P_i=0$: record นั้นไม่ให้ข้อมูล outcome เพื่อฝึก
+    Case 8 is missing 6 cells at months 3 and 5. The contraction sums over all $33^6$ possibilities for those cells without imputing ground truth. If all targets are missing, the numerator equals the denominator, so $P_i=1$ and $-\log P_i=0$. That record supplies no outcome information for training.
 
-    การ marginalize นี้ไม่เติมค่าเป็น ground truth และไม่ได้สร้างผู้ป่วยใหม่ แต่ก็ไม่ได้เรียน attendance/missingness mechanism. ถ้าการหายเป็น MNAR อาจยังมี bias
+    Marginalization uses the observed data without filling in missing ground truth or adding subjects. The model does not fit attendance or the missingness mechanism, so bias can persist if data are missing not at random (MNAR).
 
-    ### 4.3 Loss function และวิธี optimize
+    ### 4.3 Loss and optimization
 
     $$
     \mathcal L(\theta)
@@ -274,23 +274,23 @@ def enrich_notebook(cells, root):
            -\log Z_\theta(e(x_i),e^Y_i)\right] .
     $$
 
-    | สัญลักษณ์ / code | นิยาม | สิ่งที่ไม่ควรสับสน |
+    | Symbol or code | Definition | Interpretation |
     |---|---|---|
-    | `joint` | log evidence mass ที่ clamp targets ที่ทราบ | ไม่ใช่ log probability ที่ normalize เสร็จแล้ว |
-    | `context` | log evidence mass ที่ condition input และปล่อย future ทั้งหมด | ไม่ใช่ learned kernel mean |
-    | `context - joint` | negative log likelihood ต่อ record | log probability คือ `joint - context` |
-    | `gjoint`, `gcontext` | gradient ของ mean log evidence mass ต่อ $\theta$ | ไม่ใช่ parameter ของ component อื่น |
-    | gradient ของ loss | `gcontext - gjoint` shape `(2020,)` | บอกทิศ sensitivity ไม่ใช่ค่าทำนาย R0/R1/R6 |
+    | `joint` | Log evidence mass with the known targets clamped | Unnormalized log mass |
+    | `context` | Log evidence mass conditioned on the input and summed over all future codes | The log normalizer for the conditional distribution |
+    | `context - joint` | Negative log likelihood per record | The log probability is `joint - context` |
+    | `gjoint`, `gcontext` | Gradients of the mean log evidence masses with respect to $\theta$ | Derivatives with respect to the TNBM weights |
+    | Loss gradient | `gcontext - gjoint` with shape `(2020,)` | Sensitivity of the loss to the tensor entries, measured separately from any R0/R1/R6 prediction |
 
-    NLL ใช้ natural logarithm จึงวัดเป็น nats ต่อ record. L-BFGS-B ใช้ loss และ analytic gradient เพื่อเสนอการเปลี่ยน tensors พร้อม line search และข้อมูล curvature โดยประมาณ. ไม่ใช่การสุ่มผู้ป่วยเพื่อแก้ weights และไม่ใช่การฝึก decoder. ค่า 300 คือ iteration budget ไม่ใช่จำนวนผู้ป่วยหรือจำนวน predictive draws
+    The NLL uses natural logarithms, so its unit is nats per record. L-BFGS-B uses the loss, analytic gradient, line search, and approximate curvature to update the tensors. It does not sample patients for these updates or fit a decoder. The budget of 300 counts optimizer iterations. Subject counts and predictive draw counts are separate.
 
-    Training objective เฉลี่ย **joint observed-code NLL ต่อ record** ไม่ใช่ CRPS และไม่ใช่ NLL ต่อ observed cell. Record ที่มีเป้าหมายมากกว่ามี joint event ที่ต้องอธิบายมากกว่า. ในข้อมูลนี้แต่ละคนมี 3 site records จึงมี 3 contributions ต่อ training objective
+    The training objective averages the **joint NLL of the observed codes per record**. CRPS is an evaluation score, and the training objective uses no further division by the number of observed cells. Records with more observed targets have a larger joint event to explain. Each subject has 3 site records and contributes 3 terms to the objective.
 
-    ค่า train NLL final fit เดิมลดจาก 58.2841 เป็น 25.3240 แต่ถึง iteration budget; loss ลดไม่ได้รับประกัน generalization หรือ convergence. **การขยายคำอธิบายนี้ไม่ได้ fit weights ใหม่หรือเปลี่ยนคะแนนที่รายงาน**
+    The original final fit reduced training NLL from 58.2841 to 25.3240 and reached the iteration budget. Falling training loss alone establishes neither generalization nor convergence. **This walkthrough uses the original weights and reported scores.**
 
-    ### 4.4 ทำไมใช้ double-layer tensor contraction
+    ### 4.4 Double-layer tensor contractions
 
-    ให้ $F_{\ell}$ เป็น forward environment matrix หลัง site $\ell$, มี shape $(\chi_\ell,\chi_\ell)$. ค่าเริ่มต้น $F_0=[1]$. สำหรับ real tensors:
+    Let $F_{\ell}$ be the forward environment matrix after site $\ell$, with shape $(\chi_\ell,\chi_\ell)$ and initial value $F_0=[1]$. For real tensors, the update is
 
     $$
     \widetilde F_\ell[a,b]
@@ -300,71 +300,71 @@ def enrich_notebook(cells, root):
      A^{[\ell]}_{\beta,s,b}\,e_\ell(s).
     $$
 
-    มี $A$ สองตัวเพราะ Born mass เป็น amplitude squared. ดัชนี $\alpha,\beta$ เป็น left bonds ของสอง layer; (a,b) เป็น right bonds; $s$ เป็น physical state ที่ sum ตาม evidence. $F_\ell$ เป็น matrix ที่ใช้คำนวณ ไม่ใช่ข้อมูลผู้ป่วยหรือ learnable state เพิ่ม
+    The two copies of $A$ account for the squared amplitude in the Born mass. The indices $\alpha,\beta$ are the left bonds of the two layers, and $(a,b)$ are their right bonds. The contraction sums over physical state $s$ using the evidence weights. $F_\ell$ is an intermediate matrix computed from the tensors and evidence.
 
-    แต่ละขั้น normalize ด้วย $t_\ell=\operatorname{tr}(\widetilde F_\ell)>0$, $F_\ell=\widetilde F_\ell/t_\ell$, และเก็บ $\log t_\ell$. ที่ขอบขวา bond=1 จะได้
+    Normalize each step with $t_\ell=\operatorname{tr}(\widetilde F_\ell)>0$ and $F_\ell=\widetilde F_\ell/t_\ell$, and store $\log t_\ell$. The bond dimension of 1 at the right boundary gives
 
     $$
     \log Z_\theta(e)=\sum_{\ell=1}^{L}\log t_\ell .
     $$
 
-    ช่วยหลีกเลี่ยงการคูณเลขเล็กจน underflow. `left` / `right` ใน source คือ environments ของการ contraction; ไม่ใช่ clinical R0/R1/R6 และไม่เพิ่มพารามิเตอร์. Exact contraction หมายถึงไม่ approximate ด้วยการ enumerate สุ่ม state จำนวนจำกัดสำหรับ normalization; ยังอยู่ภายใต้ floating-point precision
+    This avoids underflow from multiplying small numbers. In the source, `left` and `right` are contraction environments and add no parameters. R0, R1, and R6 are separate clinical outcome labels. The contraction computes the exact normalization instead of estimating it with sampled states, subject to floating-point precision.
     ''',
     10:r'''
-    ## 5. ตรวจว่าคำนวณถูกก่อนตีความว่าโมเดลดีหรือไม่
+    ## 5. Implementation checks before interpreting model performance
 
-    ความถูกต้องของ implementation กับความแม่นยำต่อคนใหม่เป็นคนละคำถาม
+    These checks establish whether the implementation computes the intended quantities. Held-out evaluation addresses accuracy on new subjects.
 
-    | Check | ทำอะไร | ผ่านแล้วบอกอะไร |
+    | Check | Procedure | What passing shows |
     |---|---|---|
-    | Exact enumeration ใน chain เล็ก | รวม state ทุกชุดด้วย brute force เทียบ contraction | สูตร normalization/evidence ถูกในระบบที่ตรวจตรงได้ |
-    | Finite-difference gradient | เปลี่ยน tensor entry เล็กน้อยเทียบ analytic gradient | optimizer ได้ sensitivity ที่ถูกต้องใน tolerance |
-    | Joint sampler frequency | สุ่มจำนวนมากเทียบ tiny joint distribution | sampler ไม่ได้สุ่ม marginals แยกกันผิดวิธี |
-    | Path log probability | รวม log sequential probabilities เทียบ exact joint log p | การต่อ conditional probabilities สอดคล้องกัน |
-    | Missing marginalization | ปล่อย evidence=1 และตรวจ no-target log p=0 | missing ไม่ถูกแปลงเป็น zero label |
-    | Future/ID poisoning | เพิ่ม fields ที่ไม่ควรใช้แล้ว prediction คงเดิม | inference ใช้ 7 inputs ที่อนุญาต |
-    | Codec half-bin bound | ตรวจ round-trip error ก่อน projection | quantization ตรงกับนิยาม bins |
-    | Save/load equivalence | โหลด checkpoint แล้วใช้ seed เดิม | inference weights ถูกเก็บครบ ไม่มี hidden fitted decoder |
+    | Exact enumeration on a small chain | Enumerate all state combinations and compare with the contraction | Correct normalization and evidence handling on a system that can be checked directly |
+    | Finite-difference gradient | Perturb a tensor entry and compare with the analytic gradient | The sensitivity given to the optimizer is correct within tolerance |
+    | Joint sampler frequency | Compare many samples with the exact joint distribution of a small system | The sampler preserves the joint distribution |
+    | Path log probability | Sum the sequential log probabilities and compare with the exact joint log probability | The conditional probabilities compose correctly |
+    | Missing marginalization | Set evidence to 1 for every code and verify log p=0 when no targets are observed | The model marginalizes missing targets and preserves the distinction from observed zeros |
+    | Invariance to future fields and IDs | Add excluded fields and check that predictions stay the same | Inference uses the 7 permitted inputs |
+    | Codec half-bin bound | Check round-trip error before projection | Quantization follows the specified bin boundaries |
+    | Save/load equivalence | Load the checkpoint and reuse the same seed | The checkpoint retains all inference weights and the decoder requires no fitted parameters |
 
-    บาง validation checks fit **TNBM ขนาดการทดลองเพียง 3 iterations** เพื่อทดสอบ interface/checkpoint ไม่ใช่การ retrain final model และไม่แก้ weights/OOF scores ที่รายงาน. การผ่าน checks เหล่านี้ยังไม่พิสูจน์ว่าข้อมูลน้อยเพียงพอ หรือ clinical predictions ใช้ได้จริง
+    Some checks fit a **small test TNBM for only 3 iterations** to test the interface and checkpoint. The published weights and OOF scores come from the original run. Passing the checks does not establish that the data are sufficient or that the clinical predictions are ready to use.
     ''',
     12:r'''
-    ## 6. แยก “ฝึก”, “ทำนายคนที่ไม่อยู่ใน train” และ “final fit”
+    ## 6. Training, out-of-fold prediction, and the final fit
 
-    ### 6.1 Out-of-fold evaluation: ทำไมต้อง split ตามคน
+    ### 6.1 Out-of-fold evaluation with whole-subject splits
 
-    ถ้า Case 8 rejuvenation อยู่ train แต่ Case 8 periorbital อยู่ test จะเป็นคนเดียวกันทั้งสองฝั่ง. การประเมินจึงแบ่ง **subject IDs ก่อน** แล้วเก็บ 3 sites ของคนเดียวกันไว้ fold เดียวกัน
+    Placing Case 8's rejuvenation record in training and its periorbital record in testing would put the same subject on both sides. The evaluation therefore splits **subject IDs first** and keeps each subject's 3 sites in the same fold.
 
-    | ขั้นใน outer fold | รับอะไร | ทำอะไร / ได้อะไร |
+    | Outer-fold step | Input | Operation or result |
     |---|---|---|
-    | Split | 26 subject IDs | train 17 หรือ 18 คน; test 9 หรือ 8 คน |
-    | Train TNBM | `X_train`, `Y_train` ที่ mask ตาม observation | fit tensors จาก train เท่านั้น |
-    | Predict | `X_test` อย่างเดียว | draws `(N_test,256,5,3)` |
-    | Score | draws, `Y_test`, train-only score scale | ใช้ truth เฉพาะ observed support หลัง predict |
-    | Aggregate | site/repeat scores | เฉลี่ยภายใน subject แล้วเฉลี่ย subjects |
+    | Split | 26 subject IDs | 17 or 18 training subjects and 9 or 8 test subjects, respectively |
+    | Train TNBM | `X_train` and `Y_train` masked to observed values | Fit the tensors on training data only |
+    | Predict | `X_test` alone | Draws of shape `(N_test,256,5,3)` |
+    | Score | Draws, `Y_test`, and the training-only score scale | Use observed ground truth after prediction |
+    | Aggregate | Site and repeat scores | Average within subjects, then across subjects |
 
-    ทำ 3 folds × 3 partitions (split seeds 11,29,47) รวม **9 fits ของ TNBM แบบเดียวกัน** ไม่ใช่การเปรียบเทียบ 9 model families. แต่ละคนถูก held out 1 ครั้งต่อ repeat; repeated CV ใช้คนเดิม จึงไม่ได้กลายเป็น 78 independent people
+    There are 3 folds × 3 partitions with split seeds 11, 29, and 47, for **9 fits of the same TNBM**. Each subject is held out once per repeat. The repeats reuse the 26 subjects and do not create 78 independent subjects.
 
-    ### 6.2 Final fit และตัวอย่างเดิน flow
+    ### 6.2 Final fit and worked example
 
-    `results/final_TNBM.npz` เป็น TNBM ที่ fit ทั้ง 26 คนเพื่อโหลดใช้ / อธิบายการคำนวณ. Case 8 อยู่ใน final training data ดังนั้นตัวอย่าง detailed flow ในบท 7 เป็น **descriptive inference walkthrough** ไม่ใช่ผล generalization ของ Case 8
+    `results/final_TNBM.npz` contains the model fit to all 26 subjects for reuse and illustration. Case 8 is in those training data, so the detailed example in section 7 serves as a **descriptive inference walkthrough**. Its generalization performance must be assessed with held-out weights.
 
-    คะแนนที่รายงานใช้ OOF weights ที่ไม่ได้เห็น subject นั้น. Notebook จะแสดง OOF ของ Case 8 แยกไว้เพื่อไม่ปนกับตัวอย่าง final-fit. ผู้ป่วยใหม่ที่มี input ตาม contract ใช้ขั้น inference เดียวกัน แต่ไม่ต้องมี future truth
+    Reported scores use OOF weights fitted without the evaluated subject. The notebook presents OOF results for Case 8 separately from the final-fit example. Inference for a new subject follows the same steps with inputs that meet the contract and requires no future ground truth.
 
-    `RUN_CV=False` อ่านผล 9 fits ที่ฝังไว้; ถ้า True จะ fit/evaluate ใหม่. เมื่อเปลี่ยน bond/bins/evidence/steps ควรเลือกด้วย inner subject validation ไม่เลือกค่าที่ชนะ outer scores ที่เห็นแล้ว
+    `RUN_CV=False` loads the results of the 9 embedded fits. Set it to `True` to fit and evaluate again. Use inner subject validation to select changes to bond dimension, bins, evidence, or steps. Previously viewed outer scores are reserved for evaluation.
     ''',
     14:r'''
-    ## 7. หลังฝึกเสร็จ: baseline → learned probability → trajectory
+    ## 7. From baseline to learned probabilities and trajectories
 
-    **รับเข้า:** `X_new` 7 fields และ frozen TNBM tensors → **ทำ:** condition input, สุ่ม 15 future codes แบบ sequential, inverse → **ได้:** joint predictive draws shape `(B,D,5,3)` โดย $B$ คือจำนวน person-site inputs และ $D$ คือจำนวน draws ต่อ input
+    Given the 7 fields in `X_new` and frozen TNBM tensors, condition on the inputs, sample 15 future codes sequentially, and decode them. The joint predictive draws have shape `(B,D,5,3)`, where $B$ is the number of person-site inputs and $D$ is the number of draws per input.
 
-    ### 7.1 ทำไมไม่มี future truth ในฟังก์ชันทำนาย
+    ### 7.1 Baseline-only forecasting
 
-    `model.impute(X_new,n_draws=256,seed=123)` เรียก `predict_draws()` → `sample_codes()` → `FixedCodec.decode()`. เส้นทางนี้ไม่อ่าน `Y`, attendance หรือ mask ของ future คนใหม่. ชื่อ `impute` เป็นชื่อ interface ที่เก็บไว้; พฤติกรรมจริงเป็น baseline-only forecasting ไม่ใช่การเติม target โดยอาศัย future visits ที่มองเห็น
+    `model.impute(X_new,n_draws=256,seed=123)` calls `predict_draws()`, which calls `sample_codes()` and then `FixedCodec.decode()`. The retained interface name `impute` refers to baseline-only forecasting here. This path uses no `Y`, attendance data, future mask, or observed future visits for the new subject.
 
-    ### 7.2 คำนวณ distribution ของ code ถัดไปจาก frozen tensors
+    ### 7.2 Computing the next code's distribution from the frozen tensors
 
-    หลัง contract 7 context evidence vectors ได้ forward environment $F_7(x)$. Backward environment $B_{\ell+1}$ รวม future sites ที่ยังไม่สุ่มโดยปล่อย evidence=1 ทั้งหมด. สำหรับ code candidate $s$ ที่ site $\ell$:
+    Contracting the 7 context evidence vectors produces the forward environment $F_7(x)$. The backward environment $B_{\ell+1}$ sums over future sites that have yet to be sampled by setting their evidence to 1. For candidate code $s$ at site $\ell$, the mass and probability are
 
     $$
     q_\ell(s)=\sum_{\alpha,\beta,a,b}
@@ -375,29 +375,29 @@ def enrich_notebook(cells, root):
      p_\ell(s)=\frac{q_\ell(s)}{\sum_vq_\ell(v)} .
     $$
 
-    $q_\ell(s)$ คือ unnormalized mass ของ candidate code; $p_\ell(s)$ คือ probability vector ความยาว 33 ที่รวม 1. $B$ ในสมการนี้คือ backward matrix ไม่ใช่จำนวน inputs $B$ ใน shape; ใน code เรียก `right`. ทั้งหมดคำนวณจาก tensors และ sampled prefix ไม่มี outcome parameters อีกชุด
+    $q_\ell(s)$ is the unnormalized mass for a candidate code. The entries $p_\ell(s)$ form a 33-element probability vector that sums to 1. Here $B_{\ell+1}$ is the backward matrix, called `right` in the code. In the output shape, $B$ counts inputs. The calculation uses the fitted tensors and sampled prefix, with no additional outcome parameters.
 
-    สุ่ม $U_\ell\sim\operatorname{Uniform}(0,1)$ แล้วเลือก code ที่ CDF ครอบคลุมค่านั้น. จากนั้น update forward environment ด้วย **code ที่เลือกจริง** ก่อนคำนวณ probability ของ site ถัดไป
+    Draw $U_\ell\sim\operatorname{Uniform}(0,1)$ and choose the code whose CDF interval contains that value. Update the forward environment with **the actual selected code** before computing the probabilities for the next site.
 
     $$
     p_\theta(c_1,\ldots,c_{15}\mid x)
     =\prod_{a=1}^{15}p_\theta(c_a\mid x,c_1,\ldots,c_{a-1}).
     $$
 
-    นี่คือการรักษา joint/temporal dependence: การเลือก R0 เดือน 1 อาจเปลี่ยน conditional distribution ของ R1/R6 เดือน 1 และเดือนต่อไป. ถ้าสุ่มจาก one-site marginals ทุกค่าแยกกัน จะไม่ได้ distribution เดียวกับ TNBM โดยทั่วไป
+    This preserves joint and temporal dependence. Choosing R0 at month 1 may change the conditional distributions for R1 and R6 at month 1 and for later months. Sampling each one-site marginal independently would generally produce a different joint distribution.
 
-    ### 7.3 ตัวเลขจริงของตัวอย่างสุ่มหนึ่ง trajectory
+    ### 7.3 Numerical example of one sampled trajectory
 
-    ใช้ Case 8 กับ `n_draws=1, seed=9103`. ที่ target แรก R0 เดือน 1:
+    For Case 8, use `n_draws=1, seed=9103`. The first target is R0 at month 1.
 
     - uniform draw $U=0.53982223$
-    - CDF ถึง code 9 ประมาณ 0.49453627; ถึง code 10 ประมาณ 0.59566923
-    - $0.49453627<U\le0.59566923$ จึงเลือก **code 10** ซึ่งมี conditional probability 0.10113295
-    - ไม่ใช่การเลือก code ที่ p มากสุด: วิธีนั้นคือ mode/argmax ไม่ใช่การสุ่มตาม distribution
+    - The CDF is approximately 0.49453627 through code 9 and 0.59566923 through code 10.
+    - Since $0.49453627<U\le0.59566923$, the draw selects **code 10**, which has conditional probability 0.10113295.
+    - Inverse-CDF sampling uses the random draw and the full distribution. The mode or argmax answers the separate question of which code has the highest probability.
 
-    เมื่อได้ code 10 จะใช้ prefix `[10]` สำหรับ R1 เดือน 1 แล้วทำซ้ำจนได้ 15 codes. ตัวอย่างก่อนหน้านี้ที่ใช้ draws=10 หรือ trace ที่ export ด้วย draws=20,000 อาจได้ prefix หลัง site แรกต่างกันแม้ seed เดียว เพราะ implementation ใช้ random numbers แบบ batched ทีละ site; เมื่อล็อก **ทั้ง seed, จำนวน draws และ input batch** จะทำซ้ำได้
+    After selecting code 10, use prefix `[10]` for R1 at month 1 and continue until all 15 codes are sampled. The earlier example with 10 draws and the exported trace from 20,000 draws may use different prefixes after the first site even with the same seed. The implementation batches random numbers site by site, so fix **the seed, draw count, and input batch** to reproduce the example.
 
-    ### 7.4 Fixed inverse: code ไม่ใช่ค่าผิวหนังโดยตรง
+    ### 7.4 Fixed inverse from code to native units
 
     $$
     \widehat r(c)=\begin{cases}
@@ -408,38 +408,38 @@ def enrich_notebook(cells, root):
     \widehat y_{itk}=\widehat r(C_{itk})(b_{ik}+u_k).
     $$
 
-    R0 เดือน 1 ที่สุ่มได้ code 10:
+    For the sampled code 10 at month 1 for R0, the decoded ratio and value are
 
     $$
     \widehat r=9.5(0.0625)=0.59375,\qquad
     \widehat y=0.59375(0.359+0.01)=0.21909375\ {\rm mm}.
     $$
 
-    ค่า 0.21909 เป็น **หนึ่ง sampled possibility** ไม่ใช่ predictive median และไม่จำเป็นต้องเท่ากับ truth 0.165. ความแม่นยำต้องประเมิน distribution ของ draws หลายครั้งบน held-out subjects
+    The value 0.21909 is **one sampled possibility**. The predictive median summarizes multiple draws, and an individual draw can differ from the observed value 0.165. Assess accuracy with distributions from many draws on held-out subjects.
 
-    สุดท้าย enforce $R1\leftarrow\min(R1,R0)$ ต่อ draw/month เพื่อให้ตรงกับ mock-domain constraint. ตัวอย่างสมมติ raw R0=0.040, raw R1=0.055 จะกลายเป็น R1=0.040 mm. ไม่ได้ train parameter เพิ่ม แต่ projection เปลี่ยน distribution ของ native outputs; raw code probabilities กับ projected outcome probabilities จึงต้องแยกกัน
+    Finally, enforce $R1\leftarrow\min(R1,R0)$ for every draw and month to satisfy the mock-domain constraint. If raw R0=0.040 and raw R1=0.055, the projected R1 is 0.040 mm. This rule adds no learned parameters. It changes the native output distribution, so raw code probabilities and projected outcome probabilities describe different quantities.
 
-    ### 7.5 จาก draws เป็น output สำหรับอ่านผล
+    ### 7.5 Summarizing predictive draws
 
-    | ผลลัพธ์ | Shape เมื่อมี 1 input และ D=256 | ความหมาย |
+    | Output | Shape for one input with D=256 | Meaning |
     |---|---|---|
-    | sampled codes | `(1,256,5,3)` | categorical joint samples ก่อน inverse |
-    | `draws` | `(1,256,5,3)` | joint native trajectories หลัง inverse/projection |
-    | median / mean | `(1,5,3)` | point summary แยก coordinate |
+    | Sampled codes | `(1,256,5,3)` | Joint categorical samples before decoding |
+    | `draws` | `(1,256,5,3)` | Joint trajectories in native units after decoding and projection |
+    | Median / mean | `(1,5,3)` | Point summaries computed separately for each coordinate |
     | low90 / high90 | `(1,5,3)` | empirical 5th / 95th percentiles |
 
-    Draw index เดียวกันคือ trajectory ครบ 15 ค่า. ถ้าเลือก R0 จาก draw 1 และ R1 จาก draw 20 มาประกอบเป็นเส้นเดียวกันจะไม่ใช่ joint draw เดิม. Coordinate-wise median เป็น summary และอาจไม่ตรงกับ trajectory ใดที่สุ่มได้จริง
+    Each draw index holds one trajectory with all 15 values. Combining R0 from draw 1 and R1 from draw 20 breaks that original joint draw. The coordinate-wise median is a summary and may differ from every sampled trajectory.
 
-    90% predictive interval แสดงความกระจายที่ model เรียนรู้ใน setup นี้ ไม่ใช่ confidence interval ของ clinical mean หรือการรวม parameter uncertainty เต็มแบบ Bayesian. การเพิ่ม D ทำให้ประมาณ distribution ของ frozen model ละเอียดขึ้น แต่ไม่เพิ่มจำนวน training subjects หรือ expressive capacity
+    A 90% predictive interval describes the spread learned in this setup. It does not estimate a confidence interval for the clinical mean or integrate full Bayesian parameter uncertainty. Increasing $D$ gives a finer approximation to the frozen model's distribution. The training sample size and model capacity stay fixed.
     ''',
     16:r'''
-    ## 8. ประเมิน output อย่างไรด้วย metrics เดิม
+    ## 8. Evaluating predictions with the existing metrics
 
-    **รับเข้า:** projected predictive draws, held-out observed truth และ normalization จาก training fold → **ทำ:** masked scoring → **ได้:** record/site/subject summaries โดยไม่มีการ fit predictor component เพิ่ม
+    Scoring uses projected predictive draws, observed held-out truth, and the normalization from the training fold. The observation mask restricts the scores to available ground truth. Aggregation produces record, site, and subject summaries without fitting any additional predictor.
 
-    ให้ $s_{tk}$ เป็น observed outer-training SD ของ outcome $k$ ที่เดือน $t$ โดยมี floor `[0.005 mm,0.005 mm,1 pp]`. ใช้ $\widetilde y=y/s_{tk}$, $\widetilde x_d=\wide\hat y_d/s_{tk}$ ใน normalized metrics. SD เป็น **สถิติของ scorer** ไม่เข้า `sample_codes()` หรือ `decode()` และไม่เป็น learned scaler ของ predictor
+    Let $s_{tk}$ denote the observed outer-training SD for outcome $k$ at month $t$, with floors `[0.005 mm,0.005 mm,1 pp]`. Normalized metrics use $\widetilde y=y/s_{tk}$ and $\widetilde x_d=\wide\hat y_d/s_{tk}$. The SD is **a scoring statistic**. Neither `sample_codes()` nor `decode()` uses it, and no predictor scaler is learned.
 
-    ### 8.1 CRPS: ตรวจ distribution รายค่า ไม่ใช่เฉพาะจุดกลาง
+    ### 8.1 CRPS for individual outcome distributions
 
     $$
     \operatorname{CRPS}
@@ -447,15 +447,15 @@ def enrich_notebook(cells, root):
      -\frac1{2D^2}\sum_{d,d'}|\widetilde x_d-\widetilde x_{d'}| .
     $$
 
-    เทอมแรกวัดระยะจาก draws ถึง truth; เทอมสองปรับตาม spread ของ predictive samples. ไม่ควรตีความว่าทำ samples แคบหรือกว้างที่สุดแล้วจะดีเสมอ. ค่าต่ำดีกว่า. ใช้ empirical V-statistic denominator $D^2$ ตาม v3
+    The first term measures the distance from the draws to the truth. The second adjusts for the spread among predictive samples. Lower CRPS is better, but narrowing or widening the samples alone does not guarantee a better score. The formula retains the empirical V-statistic denominator $D^2$ from v3.
 
-    ### 8.2 Energy: ตรวจ R0/R1/R6 ร่วมกันใน visit
+    ### 8.2 Energy score for R0, R1, and R6 jointly within a visit
 
-    เปลี่ยน absolute distance ของ CRPS เป็น Euclidean norm ของ vector 3 outcomes แล้วหาร $\sqrt3$. คำนวณเฉพาะ visit ที่ truth ครบทั้ง 3 ค่า จึงทดสอบ multivariate predictive distribution. `TrajectoryEnergy` เพิ่ม diagnostic ที่รวมทุก observed coordinate ของเส้น แล้วหารรากของจำนวน coordinates ที่ใช้
+    Replace the absolute distance in CRPS with the Euclidean norm of the vector of 3 outcomes, then divide by $\sqrt3$. Use only visits with all 3 true values, so the score tests the multivariate predictive distribution. `TrajectoryEnergy` adds a diagnostic across all observed coordinates of the trajectory and divides by the square root of the number used.
 
-    ### 8.3 Variogram: ตรวจโครงสร้างความต่างระหว่างเดือน
+    ### 8.3 Variogram score for differences between months
 
-    สำหรับคู่เดือน $t<u$ ของ outcome เดียวกัน เปรียบเทียบ
+    For a pair of months $t<u$ for the same outcome, compare
 
     $$
     \left[
@@ -464,182 +464,182 @@ def enrich_notebook(cells, root):
     \right]^2 .
     $$
 
-    เฉลี่ยเฉพาะคู่ที่ truth มีทั้งสองเดือน. มีคู่เวลาได้มากสุด 10 คู่ต่อ outcome. Marginals อาจใกล้ truth แต่ Variogram ยังสูงได้ถ้า TNBM รักษาความสัมพันธ์ข้ามเวลาไม่ดี
+    Average over pairs with observations at both months. Each outcome can contribute up to 10 month pairs. The Variogram score can remain high despite good marginal predictions if the TNBM captures temporal dependence poorly.
 
-    ### 8.4 MAE และ uncertainty metrics
+    ### 8.4 MAE and uncertainty metrics
 
-    | Metric | คำนวณจากอะไร | อ่านอย่างไร |
+    | Metric | Calculation | Interpretation |
     |---|---|---|
-    | normalized MAE | abs(median ของ normalized draws − normalized truth) | point forecast error; ต่ำดีกว่า |
-    | Coverage90 | truth อยู่ระหว่าง quantile .05/.95 หรือไม่ | nominal target .90; ต้องอ่านคู่ width/CRPS |
-    | Width90 | (high90−low90)/$s_{tk}$ | ช่วงทำนายกว้างแค่ไหน; ต่ำไม่จำเป็นต้องดีกว่า |
-    | native MAE / RMSE / CRPS | ใช้หน่วย native แยก outcome | R0/R1 เป็น mm, R6 เป็น pp |
+    | Normalized MAE | Absolute difference between the median normalized draw and normalized truth | Point forecast error. Lower is better. |
+    | Coverage90 | Whether the truth falls between the .05 and .95 quantiles | Nominal target .90. Interpret with Width90 and CRPS. |
+    | Width90 | (high90−low90)/$s_{tk}$ | Predictive interval width. Smaller widths do not necessarily improve forecasts. |
+    | Native MAE / RMSE / CRPS | Compute each outcome in its native units | R0 and R1 in mm, R6 in pp |
 
-    `M=isfinite(Y)` ระบุ truth ที่นำมาคิดคะแนน. ไม่มี truth จะไม่เพิ่ม numerator หรือ denominator; observed zero ยังถูก score. การวาดเส้นผ่านเดือนที่ไม่มี truth ไม่ได้สร้างคะแนนความถูกต้องของเดือนนั้น
+    `M=isfinite(Y)` identifies ground truth for scoring. Missing values contribute to neither the numerator nor the denominator, while observed zeros are scored. A plotted forecast through a missing month has no accuracy score at that month.
 
-    ### 8.5 Aggregation: ไม่ให้ draws หรือ visits กลายเป็นจำนวนคนใหม่
+    ### 8.5 Subject-balanced aggregation
 
-    ภายใน record คำนวณ metric บน support ที่มี → เฉลี่ย sites ใน subject/repeat → เฉลี่ย repeats ภายใน subject → เฉลี่ย 26 independent subjects. Subject ที่ follow-up หายบางส่วนยังมี record-level score จากส่วนที่สังเกตได้; จำนวน observed support แสดงแยกใน results
+    Compute each record's metric on its observed support. Average sites within each subject and repeat, then repeats within each subject, then across the 26 independent subjects. A record with some missing follow-up can still be scored on observed values. The results report the amount of observed support separately.
 
-    ผลเดิม: CRPS=0.250520, Energy=0.308355, Variogram=0.057927, MAE=0.347489, Coverage90=0.853324, Width90=1.325524. เป็น OOF ไม่ใช่ final-fit walkthrough. Bootstrap intervals เป็น descriptive subject-cluster summaries เพราะ CV fits แชร์ข้อมูล ไม่ใช่ independent confirmatory CIs
+    The original held-out OOF results are CRPS=0.250520, Energy=0.308355, Variogram=0.057927, MAE=0.347489, Coverage90=0.853324, and Width90=1.325524. The final-fit walkthrough illustrates the calculations separately. The CV fits share data, so bootstrap intervals are descriptive summaries clustered by subject and do not support independent confirmatory inference.
     ''',
     18:r'''
-    ## 9. อ่านภาพและ insight โดยย้อนกลับไปที่ data flow
+    ## 9. Reading each figure in the context of the workflow
 
-    กราฟต่อไปนี้เก็บไว้จากการทดลองเดิมครบถ้วน โดย cell ก่อนภาพเรียก `build_analysis()` เพื่อสร้าง diagnostics จาก cached OOF draws / frozen final TNBM. ไม่มีการเพิ่ม model family หรือ fit outcome decoder
+    These figures come from the original experiment. The preceding cell calls `build_analysis()` to recreate the diagnostics from cached OOF draws and the frozen final TNBM, with no additional model family or fitted outcome decoder.
 
-    | กราฟ | ตรวจขั้นใดใน flow | สิ่งที่ตอบได้ | สิ่งที่ยังตอบไม่ได้ |
+    | Figure | Workflow step | What it addresses | Beyond its scope |
     |---|---|---|---|
-    | Attendance | data/mask | ground truth รองรับตรงไหน | missing mechanism เป็น MCAR/MAR/MNAR หรือไม่ |
-    | Training loss | tensor optimization | train likelihood ดีขึ้นไหม | generalization ดีขึ้นตามหรือไม่ |
-    | Probability vs frequencies | sampler | สุ่มตาม learned p หรือไม่ | learned p ถูกกับคนใหม่หรือไม่ |
-    | Quantization | fixed codec | representation เสียรายละเอียดเท่าไร | model prediction accuracy ทั้งหมด |
+    | Attendance | Data and observation mask | Where ground truth is available | Whether missingness is MCAR, MAR, or MNAR |
+    | Training loss | Tensor optimization | Whether training likelihood improves | Whether generalization improves |
+    | Probability vs. frequency | Sampler | Whether sampling follows the learned probabilities | Whether the learned probabilities are accurate for new subjects |
+    | Quantization | Fixed codec | How much detail the representation loses | Overall predictive accuracy |
     | OOF curves/errors | full forecast | held-out prediction bias/error | clinical efficacy |
-    | Calibration/Width | predictive distribution | uncertainty แคบ/กว้างหรือคลาดตำแหน่ง | full Bayesian uncertainty |
-    | Correlation/Variogram | joint dependence | รักษา structure ระหว่าง targets ไหม | quantum computational advantage |
-    | Demographics | conditional performance | subgroup ใดมี residual difficulty | causal clinical demographic effects |
+    | Calibration and width | Predictive distribution | Whether intervals are too narrow, too wide, or poorly centered | Full Bayesian uncertainty |
+    | Correlation and Variogram | Joint dependence | Whether the model preserves relationships between targets | Quantum computational advantage |
+    | Demographics | Conditional performance | Which subgroups remain more difficult to predict | Causal clinical demographic effects |
 
-    **OOF figures** ใช้คนที่ไม่อยู่ใน training fold; **final-fit probability figures** ใช้ weights ที่ fit ทั้งข้อมูลเพื่ออธิบาย implementation. อ่าน caption ก่อนนำภาพไปใช้ในรายงาน
+    **OOF figures** use subjects held out of the training fold. **Final-fit probability figures** use the weights fit to the full dataset to illustrate the implementation. Read the caption before using a figure in a report.
     ''',
     50:r'''
-    ## 10. สรุปสิ่งที่เรียนรู้จาก flow และผลจริง
+    ## 10. Findings and development priorities
 
-    ถ้า model ให้ผลไม่ดี ควรแยกถามว่าเกิดจากขั้นใด แทนการเพิ่ม draws หรือพารามิเตอร์พร้อมกันทั้งหมด
+    If model performance falls short, use the diagnostics to identify the responsible step before increasing draw counts or changing model capacity.
 
-    | จุดที่สงสัย | หลักฐานที่ดู | ทางพัฒนาเฉพาะ TNBM ที่ควรทดลอง |
+    | Potential issue | Evidence to review | TNBM development option to test |
     |---|---|---|
-    | fixed representation หยาบ | quantization / overflow audit | bins และ fixed target scaling; ยอมรับ trade-off dimension/sparsity |
-    | input conditioning ไม่เพียงพอ | subgroup curves และ site-specific calibration | fixed evidence settings / context-output site order |
-    | tensor capacity จำกัด | dependence errors + train/validation behavior | bond dimension; ต้องระวัง overfit |
-    | optimization ยังไม่สุด | terminal NLL / gradient / status | iterations, initialization, regularization ด้วย inner validation |
-    | sampler ผิด | exact tiny-system tests / learned-p frequencies | ตรวจ contraction, prefix update และ normalization |
-    | Monte Carlo ยังไม่นิ่ง | fixed-weights draw sensitivity | เพิ่ม D โดยย้ำว่าไม่ได้ train ใหม่ |
+    | Coarse fixed representation | Quantization and overflow audits | Adjust the bins or fixed target scaling while accounting for dimension and sparsity |
+    | Insufficient input conditioning | Subgroup curves and site-specific calibration | Test fixed evidence settings or the order of context and output sites |
+    | Limited tensor capacity | Dependence errors and train/validation behavior | Test bond dimension while monitoring overfitting |
+    | Incomplete optimization | Final NLL, gradient, and optimizer status | Test iterations, initialization, or regularization through inner validation |
+    | Sampler error | Exact tests on a small system and frequency audits against learned probabilities | Check contractions, prefix updates, and normalization |
+    | Monte Carlo variability | Sensitivity to draw count with fixed weights | Increase $D$ while reusing the same weights |
 
-    ผลที่ควรรายงานตรงไปตรงมา:
+    Report these findings and limitations.
 
-    - Coverage90 85.3% ยังต่ำกว่า 90%; periorbital 76.8% เป็นจุดเด่นที่ควรตรวจ
-    - 7/9 outer fits และ final full-data fit ถึง budget ไม่อ้าง convergence
-    - Mean off-diagonal correlation gap ประมาณ 0.187; sampler ถูกต้องไม่ได้แปลว่า learned distribution ถูกต้อง
-    - R1 projection กระทบประมาณ 12.6% ของ record-draw-visits จึงต้องแยก raw code distribution กับ native outputs
-    - Fitzpatrick III / อายุ 50–60 มี residual errors สูงกว่าใน mock แต่ N ย่อยเล็กและ mock มี designed demographic stress patterns
-    - มี 26 independent subjects เท่าเดิม แม้จะสร้าง predictive draws หลายพันเส้น
+    - Coverage90 is 85.3%, below the 90% target. Investigate periorbital, where coverage is 76.8%.
+    - The iteration budget was reached by 7/9 outer fits and by the final full-data fit. Convergence remains unconfirmed.
+    - The mean off-diagonal correlation gap is about 0.187. Sampler correctness shows that draws follow the fitted distribution. The quality of that distribution requires separate evaluation.
+    - R1 projection affects about 12.6% of record-draw-visits. Use raw codes for probability audits and projected native outputs for forecast assessments.
+    - Fitzpatrick type III and ages 50–60 have higher residual errors in the mock data. The subgroups are small and the dataset deliberately includes demographic stress patterns.
+    - The experiment has 26 independent subjects even when it generates thousands of predictive trajectories.
 
-    ยังไม่จำลอง joint dependence ข้ามสาม clinical sites ในคนเดียวกัน, ไม่จำลอง MNAR, baseline ต้องครบ และ fixed grids อาจอิ่มตัวนอกช่วงเดิม. การปรับ settings หลังเห็นผล outer CV ต้องใช้ validation/test protocol ที่เหมาะสมใหม่
+    The model handles each subject's three clinical sites separately and leaves cross-site joint dependence and MNAR unmodeled. Baseline fields must be complete, and fixed numeric grids may saturate outside the original range. Changes made after reviewing the outer CV results require a fresh, appropriate validation and test protocol.
 
-    อ้างอิงหลักการ MPS Born machine: Han et al. (2018), [Unsupervised Generative Modeling Using Matrix Product States](https://arxiv.org/abs/1709.01662). Fixed clinical codec, conditional evidence และ implementation ใน notebook เป็นการออกแบบ v4 ชุดนี้
+    The MPS Born machine approach follows Han et al. (2018), [Unsupervised Generative Modeling Using Matrix Product States](https://arxiv.org/abs/1709.01662). This v4 notebook uses its own fixed clinical codec, conditional evidence, and implementation.
     ''',
     52:r'''
-    ## 11. ใช้งานจริงหลังมี weights: ไม่ต้อง train ต่อคน
+    ## 11. Making predictions with fitted weights
 
-    `TNBMTrajectory.load(...)` โหลดเฉพาะ tensors, fixed-config metadata และ history. ไม่มี learned decoder หรือ reference donor outcomes ที่ต้อง fit เพิ่ม
+    `TNBMTrajectory.load(...)` loads only the tensors, fixed configuration metadata, and training history. No learned decoder or reference donor outcomes are needed.
 
-    | การกระทำ | ใช้ future labels หรือไม่ | เปลี่ยน tensors หรือไม่ |
+    | Operation | Use of future labels | Effect on tensors |
     |---|---|---|
-    | `load()` | ไม่ใช้ | โหลดค่าที่เคยเรียนแล้ว |
-    | `impute(X_new,...)` | ไม่ใช้ | ไม่เปลี่ยน |
-    | `sample_codes(X_new,...)` | ไม่ใช้ | ไม่เปลี่ยน |
-    | `codec.decode(X_new,codes)` | ไม่ใช้ | ไม่เปลี่ยน |
-    | `fit(X_train,Y_train,...)` | ใช้ observed labels | เปลี่ยนเฉพาะ TNBM tensors |
-    | `point_losses(draws,Y_test,...)` | ใช้ truth เพื่อ score หลัง predict | ไม่เปลี่ยน predictor |
+    | `load()` | None | Loads previously fitted values |
+    | `impute(X_new,...)` | None | Reuses fitted values |
+    | `sample_codes(X_new,...)` | None | Reuses fitted values |
+    | `codec.decode(X_new,codes)` | None | Applies the fixed decoder |
+    | `fit(X_train,Y_train,...)` | Uses observed labels | Updates only the TNBM tensors |
+    | `point_losses(draws,Y_test,...)` | Uses ground truth to score after prediction | Scores the fitted predictor |
 
-    `RETRAIN_FINAL=False` เป็นค่าเริ่มต้น. เปลี่ยน True เฉพาะเมื่อต้องการ fit final TNBM ใหม่ด้วย data/config ที่ตั้งไว้; ไม่ควรใช้ final-fit predictions แทน OOF score
+    `RETRAIN_FINAL=False` is the default. Set it to `True` only to refit the final TNBM with the configured data and settings. Use OOF predictions for held-out scoring.
 
-    ตรวจ input ก่อนใช้: 7 fields ครบ ไม่มี NaN, category ตรง schema, native units ถูกต้อง, R0>0 และ 0≤R1≤R0 ตาม mock contract. ถ้าต้องการ forecast อีก clinical site ให้เปลี่ยน group และ baseline ของ site นั้นตามข้อมูลจริง ไม่ใช่คัดลอก baseline ไปโดยสมมติว่าเหมือนกัน
+    Before forecasting, check that all 7 fields are present with no NaN values, categories follow the schema, units match the data contract, and R0>0 and 0≤R1≤R0. To forecast for another clinical site, use that site's actual group and baseline values.
     '''}
 
     glossary=md(r'''
-    ## แผนที่ตัวแปร: อ่านสัญลักษณ์และ shapes ก่อนเดิน flow
+    ## Variable reference and array shapes
 
-    ### A. ดัชนีและข้อมูล
+    ### A. Indices and data
 
-    | สัญลักษณ์ / Python | นิยาม | ช่วง / shape ในชุดนี้ |
+    | Symbol or Python name | Definition | Range or shape in this experiment |
     |---|---|---|
-    | $N_{\rm subj}$ | จำนวน independent subjects | 26 |
-    | $N_{\rm rec}$, `len(X)` | จำนวน person-site records | 78 ใน full fit; 51/54 ใน outer train |
-    | $i$ | record index | Python 0…N_rec−1; ไม่ใช่หมายเลข case โดยอัตโนมัติ |
-    | $t$, `MONTHS[t]` | horizon index และเดือนจริง | t=0…4 → month=1,2,3,5,8 |
-    | $k$, `METRICS[k]` | outcome index และชื่อ | k=0,1,2 → R0,R1,R6 |
+    | $N_{\rm subj}$ | Number of independent subjects | 26 |
+    | $N_{\rm rec}$, `len(X)` | Number of person-site records | 78 in the full fit, 51 or 54 in outer training |
+    | $i$ | Record index | Python 0…N_rec−1. Look up the case number separately. |
+    | $t$, `MONTHS[t]` | Horizon index and corresponding month | t=0…4 → month=1,2,3,5,8 |
+    | $k$, `METRICS[k]` | Outcome index and name | k=0,1,2 → R0,R1,R6 |
     | $d$ | predictive draw index | 0…D−1 |
-    | $B_{\rm input}$ | จำนวน inputs ใน prediction batch | 1 ใน walkthrough; ไม่ใช่ bond dimension |
-    | $D$, `n_draws` | จำนวน joint draws ต่อ input | 256 ในผลหลัก; ไม่ใช่จำนวนผู้ป่วย/quantum shots |
-    | $X$, $\mathbf x_i$ | input table / input ของหนึ่ง record | `(N_rec,7)` / 7 fields |
-    | $b_{ik}$, `baseline(X)` | baseline outcome ของ record | `(N_rec,3)`; mm,mm,percent |
-    | $Y$, $y_{itk}$ | future labels / หนึ่ง observed value | `(N_rec,5,3)`; NaN เมื่อหาย |
-    | $M_{itk}$ | observed mask | true ถ้า `isfinite(Y[i,t,k])`; zero จริงยัง true |
-    | `subject_id` | record-to-person mapping | ใช้ split/aggregation ไม่เข้า predictor |
+    | $B_{\rm input}$ | Number of records in a prediction batch | 1 in the walkthrough. The model's bond dimension is separate. |
+    | $D$, `n_draws` | Number of joint draws per input | 256 in the main results. Counts simulated draws only, without quantum hardware or additional subjects. |
+    | $X$, $\mathbf x_i$ | Input table and inputs for one record | `(N_rec,7)` / 7 fields |
+    | $b_{ik}$, `baseline(X)` | Baseline outcome for a record | `(N_rec,3)` in mm, mm, and percent |
+    | $Y$, $y_{itk}$ | Future labels and one observed value | `(N_rec,5,3)`, with NaN when missing |
+    | $M_{itk}$ | Observation mask | True if `isfinite(Y[i,t,k])`, including observed zeros |
+    | `subject_id` | Record-to-subject mapping | Used only for splitting and aggregation |
 
-    ### B. Encoding และ probability
+    ### B. Encoding and probability
 
-    | สัญลักษณ์ / Python | นิยาม | สถานะ |
+    | Symbol or Python name | Definition | Role |
     |---|---|---|
-    | $u_k$, `OFFSETS` | fixed denominator offsets `[.01,.01,1]` | ไม่ train |
-    | $r_{itk}$ | ratio (y/(b+u)) | คำนวณจาก observed targets ตอน train |
-    | $K$, `positive_bins` | จำนวน positive bins | 32; รวม zero atom เป็น 33 states |
-    | $\rho_{\max}$, `ratio_upper` | ขอบบน fixed ratio | 2.0 |
-    | $\Delta r$ | ความกว้าง positive bin | .0625 |
+    | $u_k$, `OFFSETS` | Fixed denominator offsets `[.01,.01,1]` | Set before training |
+    | $r_{itk}$ | Ratio (y/(b+u)) | Computed from observed targets during training |
+    | $K$, `positive_bins` | Number of positive bins | 32 positive bins plus the zero atom for 33 states |
+    | $\rho_{\max}$, `ratio_upper` | Fixed upper bound on the ratio | 2.0 |
+    | $\Delta r$ | Width of a positive bin | .0625 |
     | $C_{itk}$, `codes` | discrete target codes | -1 missing, 0 exact zero, 1…32 positive |
-    | $e_\ell(s)$ | evidence weight ของ state s ที่ chain site $\ell$ | context soft/hard, observed output one-hot, missing output all-ones |
-    | $\mu_{ja},h_j$ | numeric evidence centers / width | fixed hyperparameters ไม่ train |
-    | $\mathbf h$ | internal categorical context indices | sum over ตาม fixed input evidence |
-    | $\mathbf c$ | future code vector เรียง 15 targets | `(15,)` ต่อ joint draw |
-    | $\psi_\theta$ | scalar MPS amplitude | real; square แล้วจึงเป็น nonnegative mass |
-    | $Z_\theta(e)$ | summed Born mass ภายใต้ evidence | scalar; numerator/denominator ของ conditional p |
-    | $p_\theta(\mathbf c\mid x)$ | learned joint conditional code probability | distribution ที่ใช้สุ่ม ไม่ใช่ค่า R โดยตรง |
-    | $U$ | Uniform(0,1) random draw สำหรับ inverse CDF | ตัวสุ่ม ไม่ใช่ offset $u_k$ |
+    | $e_\ell(s)$ | Evidence weight for state $s$ at chain site $\ell$ | Soft or hard context evidence, one-hot observed output, all-ones missing output |
+    | $\mu_{ja},h_j$ | Numeric evidence centers and width | Fixed hyperparameters |
+    | $\mathbf h$ | Internal categorical context indices | Summed over using fixed input evidence |
+    | $\mathbf c$ | Future code vector in the order of the 15 targets | `(15,)` per joint draw |
+    | $\psi_\theta$ | Scalar MPS amplitude | A real value whose square gives nonnegative mass |
+    | $Z_\theta(e)$ | Total Born mass under the evidence | Scalar used in the numerator and denominator of the conditional probability |
+    | $p_\theta(\mathbf c\mid x)$ | Learned joint conditional code probability | Distribution over the codes that are sampled and decoded into R values |
+    | $U$ | Uniform(0,1) random draw used for inverse-CDF sampling | Sampling variable. The offset $u_k$ is fixed. |
 
-    ### C. Tensor model และผลลัพธ์
+    ### C. Tensor model and outputs
 
-    | สัญลักษณ์ / Python | นิยาม | Shape / ค่า |
+    | Symbol or Python name | Definition | Shape or value |
     |---|---|---|
-    | $L$ | จำนวน chain sites | 22 = 7 context + 15 future |
-    | $\ell$ | chain-site index ในสมการ | 1…22; code loops ใช้ 0…21 |
-    | $q_\ell$, `physical_dims` | จำนวน states ของ chain site | 3/2/3/5/5/5/5 แล้ว 33 × 15 |
-    | $\alpha_\ell,\chi_\ell$ | bond index / bond dimension | ขอบ 1, ภายใน 2 |
-    | $A^{[\ell]}$, `unpack()` | tensor / list ของ tensors | `(left_bond,physical_state,right_bond)` |
-    | $\theta$, `mps.theta` | flatten entries ของ tensors ทั้งหมด | `(2020,)`; train เฉพาะชุดนี้ |
-    | $F_\ell,B_\ell$ | forward/backward environments | bond×bond matrices; ไม่เป็น trainable parameters |
-    | $\mathcal L$ | mean observed-code conditional NLL | training objective ไม่ใช่ CRPS |
-    | `draws` | sampled native trajectories หลัง inverse/project | `(B_input,D,5,3)` |
-    | `median`, `mean`, `low90`, `high90` | summaries ข้าม draw axis | `(B_input,5,3)` |
-    | $s_{tk}$, `training_scale` | train-only scale สำหรับ normalized score | `(5,3)`; scorer statistic ไม่เข้า inference |
+    | $L$ | Number of chain sites | 22 = 7 context + 15 future |
+    | $\ell$ | Chain-site index in equations | 1…22 in equations and 0…21 in code loops |
+    | $q_\ell$, `physical_dims` | Number of states at each chain site | 3/2/3/5/5/5/5 followed by 33 × 15 |
+    | $\alpha_\ell,\chi_\ell$ | Bond index and bond dimension | 1 at the boundaries, 2 in the interior |
+    | $A^{[\ell]}$, `unpack()` | Tensor and list of tensors | `(left_bond,physical_state,right_bond)` |
+    | $\theta$, `mps.theta` | Flattened entries of all tensors | `(2020,)`, the only trainable entries |
+    | $F_\ell,B_\ell$ | Forward and backward environments | Computed bond×bond matrices |
+    | $\mathcal L$ | Mean observed-code conditional NLL | Optimized during training. CRPS is an evaluation metric. |
+    | `draws` | Sampled trajectories in native units after decoding and projection | `(B_input,D,5,3)` |
+    | `median`, `mean`, `low90`, `high90` | Summaries along the draw axis | `(B_input,5,3)` |
+    | $s_{tk}$, `training_scale` | Training-only scale for normalized scores | `(5,3)`, used only for scoring |
 
-    คำว่า **fixed** หมายถึงประกาศไว้โดยไม่ fit จาก training outcomes แต่ยังเป็น design choice/hyperparameter ที่ส่งผลต่อคุณภาพ; ไม่ได้แปลว่าเลือกได้ดีที่สุดแล้ว. ส่วน **learned** ใน v4 หมายถึง tensor entries ที่ optimizer เปลี่ยนตาม likelihood
+    **Fixed** settings are specified without fitting to training outcomes. These choices can affect performance and may need validation. In v4, **learned** refers to the tensor entries the optimizer updates using the likelihood.
 
-    ### D. Config และตัวแปรควบคุมการรัน
+    ### D. Configuration and run controls
 
-    | ชื่อใน code | ค่าเริ่มต้น | ทำหน้าที่อะไร | เป็น learned parameter หรือไม่ |
+    | Code name | Default | Purpose | Role in training or prediction |
     |---|---|---|---|
-    | `seed` ใน Config | 20261103 | สุ่มค่าเริ่มต้นของ tensors; fold ใช้ base+100×repeat+fold | ไม่ใช่; เป็น reproducibility setting |
-    | `bond` | 2 | กำหนด capacity/ขนาด bond ภายใน MPS | เป็น hyperparameter; entries ภายใน tensor ต่างหากที่ train |
-    | `positive_bins` | 32 | ความละเอียดของ positive ratio codes | fixed codec hyperparameter |
-    | `ratio_upper` | 2.0 | ขอบบนของ ratio range | fixed codec hyperparameter |
-    | `mps_steps` | 300 | จำนวน optimizer iterations สูงสุด | training budget |
-    | `n_draws` | 256 | จำนวน joint samples ต่อ input | sampling budget; ไม่ทำให้ weights เปลี่ยน |
-    | `decode_mode` | midpoint | inverse ที่จุดกึ่งกลาง bin | fixed rule; uniform เป็นตัวเลือก jitter ที่ไม่ได้ใช้ในผลหลัก |
-    | `seed` ของ `impute/sample_codes` | เช่น123 หรือ9103 | ควบคุม uniform draws ที่ใช้สุ่ม predictive trajectories | แยกจาก seed การฝึก |
-    | split seeds | 11,29,47 | แบ่ง subject folds แต่ละ CV repeat | แยกจาก seeds การฝึกและ sampling |
-    | `RUN_CV` | False | ใช้ cached CV หรือรัน9 outer TNBMs ใหม่ | ตัวเลือกการรัน |
-    | `RETRAIN_FINAL` | False | โหลด final weights หรือ fit final TNBM ใหม่ | ตัวเลือกการรัน |
+    | `seed` in Config | 20261103 | Initialize the tensors randomly. Each fold uses base+100×repeat+fold. | Reproducibility setting |
+    | `bond` | 2 | Set the internal MPS bond dimension and capacity | Hyperparameter. Training updates the tensor entries. |
+    | `positive_bins` | 32 | Set the resolution of the positive ratio codes | Fixed codec hyperparameter |
+    | `ratio_upper` | 2.0 | Set the upper bound of the ratio range | Fixed codec hyperparameter |
+    | `mps_steps` | 300 | Limit the number of optimizer iterations | Training budget |
+    | `n_draws` | 256 | Set the number of joint samples per input | Sampling budget, with the weights held fixed |
+    | `decode_mode` | midpoint | Decode at the bin midpoint | Fixed rule. Uniform jitter is optional and excluded from the main results. |
+    | `seed` for `impute/sample_codes` | For example, 123 or 9103 | Control uniform draws used to sample predictive trajectories | Independent of the training seed |
+    | Split seeds | 11,29,47 | Partition subjects into folds for each CV repeat | Independent of training and sampling seeds |
+    | `RUN_CV` | False | Reuse cached CV or rerun the 9 outer TNBMs | Run option |
+    | `RETRAIN_FINAL` | False | Load the final weights or refit the final TNBM | Run option |
 
-    Seed เดียวไม่ได้มีความหมายเดียวกันทุกจุด: seed แบ่ง fold, seed เริ่ม weights และ seed สุ่ม output เป็นคนละหน้าที่. การทำซ้ำ sampling ต้องล็อกทั้ง seed, input batch, จำนวน draws และ weights
+    Fold splitting, weight initialization, and output sampling use seeds for different purposes. To reproduce sampling, fix the seed, input batch, draw count, and weights.
     ''')
 
     after={0:[glossary]}
     after[3]=[
     md(r'''
-    ### 1.4 ภาพรวม: training flow กับ inference flow เป็นคนละเส้นทาง
+    ### 1.4 Training and inference workflows
 
-    | Checkpoint ของข้อมูล | Train | Inference คนใหม่ | ผลที่ส่งต่อ |
+    | Step | Training | Inference for a new subject | Output |
     |---|---|---|---|
-    | ตรวจ schema/units | ใช้ X_train | ใช้ X_new | valid seven-field inputs |
-    | Fixed context evidence | ใช้ X_train | ใช้ X_new | 7 evidence vectors ต่อ record |
-    | Fixed target codec | ใช้ observed Y_train | ไม่ทำเพราะไม่รู้ Y_new | target codes + mask เฉพาะฝั่ง train |
-    | Likelihood optimization | update tensors | ไม่ทำ | learned $\theta$ |
-    | Sequential sampling | ใช้ได้เพื่อ diagnostics | ใช้ frozen $\theta$ + evidence$X_new$ | 15 codes ต่อ joint draw |
-    | Fixed inverse/projection | ใช้สูตรเดียวกัน | ใช้สูตรเดียวกัน | native trajectory draws |
-    | Evaluation | แยก held-out truth | ต้องรอมี future truth จึง score ได้ | observed-only metrics |
+    | Validate schema and units | Use X_train | Use X_new | Valid seven-field inputs |
+    | Fixed context evidence | Use X_train | Use X_new | 7 evidence vectors per record |
+    | Fixed target codec | Use observed Y_train | Skip because Y_new is unavailable | Training target codes and mask |
+    | Likelihood optimization | Update tensors | Reuse fitted tensors | Learned $\theta$ |
+    | Sequential sampling | Optional for diagnostics | Use frozen $\theta$ and evidence from $X_{\rm new}$ | 15 codes per joint draw |
+    | Fixed decoding and projection | Apply the fixed formula | Apply the same formula | Trajectory draws in native units |
+    | Evaluation | Reserve held-out ground truth | Score after future truth becomes available | Observed-only metrics |
 
-    **ตัวเชื่อมสำคัญคือ baseline:** baseline เข้า TNBM ทาง evidence เพื่อ condition distribution และกลับมาใช้ inverse scale อีกครั้ง. จึงมีลูกศร baseline → evidence และ baseline → inverse โดยไม่ใช่การเรียน outcome regression เพิ่ม
+    **The baseline enters twice.** It conditions the distribution through input evidence and supplies the scale for inverse decoding. The two arrows from baseline in the diagram show these fixed operations, which require no additional outcome regression.
     '''),
     code(r'''
     # Shared helpers for teaching-only figures; they never modify TNBM weights.
@@ -701,11 +701,11 @@ def enrich_notebook(cells, root):
 
     after[5]=[
     md(r'''
-    ### 2.3 ลงตัวเลขจริง: input evidence และ 22 tensors
+    ### 2.3 Case 8 input evidence and the 22 tensors
 
-    Case 8 มี evidence list ที่ shapes ตามลำดับ `(1,3),(1,2),(1,3),(1,5),(1,5),(1,5),(1,5)`. มิติแรกคือจำนวน records ไม่ใช่จำนวน draws. ตอนนี้ยังไม่มี output เดือนใด
+    The evidence arrays for Case 8 have shapes `(1,3),(1,2),(1,3),(1,5),(1,5),(1,5),(1,5)` in order. The first axis counts input records. This step precedes all forecast draws and monthly predictions.
 
-    ตารางด้านล่างแสดง weights ที่คำนวณจาก baseline จริง ตามด้วย tensor shapes/entries ทุกตำแหน่ง. ตัวอย่างแรก `A[0]` มี shape `(1,3,2)`; เลือก `group=rejuvenation` แล้วใช้ slice shape `(1,2)`. Future site แรกมี tensor shape `(2,33,2)` จึงมี candidate slices สำหรับ code 0…32
+    The table shows weights computed from the actual inputs, followed by the shapes and entry counts of every tensor. The first tensor `A[0]` has shape `(1,3,2)`. Selecting `group=rejuvenation` gives a slice of shape `(1,2)`. The first future site has shape `(2,33,2)`, with a candidate slice for each code from 0 through 32.
     '''),
     code(r'''
     from trajectory_v4 import CONTEXT_ORDER,NUMERIC_EVIDENCE,METRICS,MONTHS,CATEGORIES
@@ -739,9 +739,9 @@ def enrich_notebook(cells, root):
 
     after[7]=[
     md(r'''
-    ### 3.4 ตรวจ encoding ทุกค่าของผู้ป่วยตัวอย่าง
+    ### 3.4 Encoding every target for the example subject
 
-    ตารางนี้มีทั้ง native truth, ratio, code และ midpoint round trip. ช่อง missing จะแสดง NaN / -1 และ **ไม่ถือ round-trip placeholder เป็น label**. ในโค้ด audit เดิมมี `maximum(codes,0)` เพื่อให้ decoder รับ complete codes ได้ขณะตรวจเฉพาะ observed cells; เมื่ออธิบายตาราง เราซ่อนค่าของ missing cells กลับเป็น NaN ชัดเจน
+    The table shows native ground truth, the ratio, the code, and the midpoint round trip. Missing entries appear as NaN or -1 and **carry no round-trip label**. The original audit uses `maximum(codes,0)` so the decoder receives complete codes while the error check uses only observed cells. The display restores NaN for the missing round-trip values.
     '''),
     code(r'''
     doc_target_codes,doc_codec_audit=model.codec.encode(doc_X,doc_Y)
@@ -768,11 +768,11 @@ def enrich_notebook(cells, root):
 
     after[9]=[
     md(r'''
-    ### 4.5 ตัวอย่าง likelihood จริง และการเดิน forward environments
+    ### 4.5 The worked likelihood and forward environments
 
-    แถวแรกด้านล่างใช้ target ที่ Case 8 สังเกตได้จริง. แถวที่สองซ่อน observed cell เพิ่มอีกหนึ่งค่า จึงกลายเป็น event ที่กว้างขึ้นและ probability ต้องไม่ลดลง. แถวสุดท้ายซ่อนทั้งหมด ได้ log p=0. ไม่ได้เปลี่ยน Y จริงหรือ fit TNBM ใหม่
+    The first row uses the targets actually observed for Case 8. The second masks one more observed cell. This broadens the event, so its probability cannot decrease. The last row masks all targets and gives log p=0. These checks reuse the original Y values and the fitted TNBM.
 
-    จากนั้นเดิน chain 22 sites สองรอบ: **denominator** ใช้ input evidence + free future, **numerator** ใช้ input evidence + observed/missing target evidence. ตารางเก็บ cumulative log scale ซึ่งสุดท้ายตรงกับ log Z; ผลต่างตรงกับ `model.log_prob()`
+    Next, traverse the 22 chain sites twice. The **denominator** uses input evidence and sums over all future codes. The **numerator** uses input evidence and the evidence for observed and missing targets. The table tracks the cumulative log scale, which ends at log Z. The difference agrees with `model.log_prob()`.
     '''),
     code(r'''
     doc_masks=[np.isfinite(doc_Y),np.isfinite(doc_Y).copy(),np.zeros_like(doc_Y,dtype=bool)]
@@ -806,9 +806,9 @@ def enrich_notebook(cells, root):
 
     after[13]=[
     md(r'''
-    ### 6.3 เห็น train/test IDs จริงของ Case 8
+    ### 6.3 Case 8 train and test IDs
 
-    Cell นี้อ่าน manifest แทนการ fit ใหม่ แสดงว่า subject ของ Case 8 อยู่ test ใน fold ใดของ repeat 0 และไม่อยู่ training IDs. ทุก site ของคนนี้ใช้ held-out TNBM เดียวกันใน fold นั้น. แสดงแถวทำนายของ Case 8 rejuvenation จาก OOF CSV โดยแยก `observed` ชัดเจน
+    The cell reads the fold manifest to show which fold holds out Case 8 in repeat 0 and confirm its subject ID is absent from the training set. All sites for this subject use the same held-out TNBM in that fold. The OOF CSV rows for Case 8 / rejuvenation include the `observed` indicator.
     '''),
     code(r'''
     doc_folds=json.loads((WORK/'results/fold_manifest.json').read_text())
@@ -825,9 +825,9 @@ def enrich_notebook(cells, root):
 
     after[15]=[
     md(r'''
-    ### 7.6 Walkthrough ที่ล็อกให้เป็นหนึ่ง draw ตั้งแต่ต้นจนจบ
+    ### 7.6 One draw from start to finish
 
-    Cell เดิมด้านบนแสดง sample batch 10 draws. ต่อไปล็อกอีกตัวอย่างเป็น **หนึ่ง draw, seed=9103** เพื่อให้ตารางและสมการ code 10 ตรงกันทุกขั้น. ทุก probability เป็นค่าจาก frozen TNBM จริง ไม่ใช่ตัวเลขสมมติ
+    The earlier cell shows a batch of 10 draws. This example fixes **one draw with seed=9103** so the tables and equations for code 10 agree at each step. Every probability comes from the actual frozen TNBM.
     '''),
     code(r'''
     doc_codes_one,doc_logp_one,doc_trace_one=model.sample_codes(doc_X,n_draws=1,seed=9103,return_trace=True)
@@ -869,11 +869,11 @@ def enrich_notebook(cells, root):
     doc_figure(doc_fig,'doc_03_probability_to_code.png')
     '''),
     md(r'''
-    ### 7.7 สุ่ม 256 joint trajectories แล้วสรุปเป็นตารางทำนาย
+    ### 7.7 From 256 joint trajectories to a prediction table
 
-    Cell นี้สร้าง prediction ใหม่จาก weights เดิมโดยรับ `doc_X` เท่านั้น. `axis=1` คือ draw axis; quantile .05/.50/.95 จึงยุบ 256 possibilities เป็น summary ต่อ month/outcome. ค่า truth ใส่ในตารางภายหลังเพื่ออธิบายเท่านั้น ไม่เคยส่งเข้า `impute()`
+    This cell makes a new prediction with the original weights using only `doc_X`. The draw axis is `axis=1`. The .05, .50, and .95 quantiles reduce 256 possibilities to a summary for each month and outcome. The display adds the truth afterward, so it never enters `impute()`.
 
-    ค่า R6 ของ prediction/interval bounds เป็น percent ส่วน error และ interval width เป็น percentage points. ตารางนี้ใช้ final-fit weights จึงยังเป็น descriptive walkthrough ไม่ใช่ test accuracy; OOF ของคนเดียวกันแสดงแยกไว้ในบท 6. แถบ 90% ในรูปเป็น **individual predictive interval** สำหรับ input นี้ ต่างจาก predictive mixture ระหว่างหลายคนในกราฟ overview เดิม
+    R6 predictions and interval bounds are expressed in percent, while errors and interval widths are in percentage points. The final-fit weights make this a descriptive walkthrough. Section 6 shows the held-out OOF results for the same subject. The 90% band here is an **individual predictive interval** for this input. The earlier overview plot shows a predictive mixture across subjects.
     '''),
     code(r'''
     doc_draws=model.impute(doc_X,n_draws=256,seed=123)
@@ -907,11 +907,11 @@ def enrich_notebook(cells, root):
 
     after[17]=[
     md(r'''
-    ### 8.6 ตัวอย่าง score ที่ใช้ held-out weights จริง
+    ### 8.6 Scoring example with held-out weights
 
-    โหลด checkpoint ของ fold ที่ Case 8 อยู่ test แล้วค่อย predict จาก 7 inputs. จากนั้นจึงนำ `doc_Y` และ `score_scale` ของ outer train มาคิด metric. เลือก seed/draw count ให้ตรงการทดลองเดิมได้ด้วย `700000 + 100*repeat + fold`
+    To predict for Case 8 in its test fold, load that fold's checkpoint and use the 7 inputs. Then compute the metrics using `doc_Y` and the outer-training `score_scale`. To match the original experiment, use its draw count and the seed `700000 + 100*repeat + fold`.
 
-    การรันเฉพาะ Case 8 อาจได้ draws ต่างจากการรันทั้ง test batch เพราะ batched RNG order ต่างกัน ดังนั้น cell นี้อ่าน **OOF draws ที่บันทึกจาก test batch จริง** เพื่อ reproduce record scores โดยไม่สุ่มใหม่และไม่ fit ใหม่. NPZ ใช้ float32 จึงยอม tolerance ในเลขท้ายเมื่อเทียบ CSV ที่คำนวณก่อน save
+    Running Case 8 alone can produce different draws from a full held-out batch because the batched RNG order differs. This cell therefore reads the **OOF draws saved from the actual test batch** to reproduce the record scores without resampling or refitting. The NPZ uses float32, so the comparison with the CSV allows for rounding in the final digits. The CSV scores were computed before saving the draws.
     '''),
     code(r'''
     with np.load(WORK/'results/oof_TNBM_draws.npz',allow_pickle=False) as doc_archive:
@@ -931,35 +931,35 @@ def enrich_notebook(cells, root):
 
     after[53]=[
     md(r'''
-    ## 12. ตรวจความเข้าใจด้วยการเล่า flow ของ Case 8 ให้ครบ
+    ## 12. Review of the Case 8 workflow
 
-    | ลำดับ | ทำอะไร | ได้อะไร / ตัวอย่างจริง |
+    | Step | Operation | Output or worked example |
     |---:|---|---|
-    | 1 | รับ 7 baseline/demographic fields | ชาย อายุ20, Fitz III, rejuvenation, baseline [.359,.026,13.9] |
-    | 2 | สร้าง context evidence แบบ fixed | เช่น age weights [.57035,.34593,.07719,.00634,.00019] |
-    | 3 (train เท่านั้น) | scale future truth และแบ่ง bins | R0 เดือน1 .165 → ratio .447154 → code8; เดือน3/5เป็น missing -1 |
-    | 4 (train เท่านั้น) | maximize conditional observed-code likelihood | ปรับ TNBM entries; marginalize missing; ได้ learned tensors |
-    | 5 (predict) | contract evidence กับ frozen tensors | distribution ของ code แรก; ไม่ต้องใช้ future truth |
-    | 6 | สุ่มจาก sequential conditional probabilities | U=.539822 → code10; update prefix แล้วสุ่มจนได้ 15 codes |
-    | 7 | fixed inverse และ projection | code10 → ratio .59375 → R0เดือน1 .21909375 mm |
-    | 8 | ทำซ้ำ D=256 | draws shape (1,256,5,3) |
-    | 9 | สรุปตาม draw axis | mean, median, 5th/95th quantile shape (1,5,3) |
-    | 10 (evaluate เท่านั้น) | เทียบกับ held-out observed truth | CRPS/Energy/Variogram/MAE/Coverage/Width โดยไม่ score missing |
+    | 1 | Read the 7 baseline and demographic fields | Male, age 20, Fitzpatrick III, rejuvenation, baseline [.359,.026,13.9] |
+    | 2 | Compute fixed context evidence | Example age weights [.57035,.34593,.07719,.00634,.00019] |
+    | 3 (training only) | Scale and bin the observed future values | Month 1 R0 .165 gives ratio .447154 and code 8. Months 3 and 5 are missing and use -1. |
+    | 4 (training only) | Maximize the conditional likelihood of the observed codes | Update the TNBM entries while marginalizing missing targets to obtain fitted tensors |
+    | 5 (prediction) | Contract input evidence with the frozen tensors | Distribution for the first code using only baseline and demographic inputs |
+    | 6 | Sample from the sequential conditional probabilities | U=.539822 selects code 10. Update the prefix and continue until there are 15 codes. |
+    | 7 | Apply the fixed inverse and projection | Code 10 gives ratio .59375 and month 1 R0 of .21909375 mm |
+    | 8 | Repeat for D=256 | Draws of shape (1,256,5,3) |
+    | 9 | Summarize along the draw axis | Mean, median, and 5th/95th quantiles of shape (1,5,3) |
+    | 10 (evaluation only) | Compare with observed held-out truth | CRPS, Energy, Variogram, MAE, Coverage, and Width on observed values only |
 
-    **คำถามทบทวนพร้อมคำตอบย่อ**
+    **Review questions and short answers**
 
-    1. ทำไม baseline ไปถึง inverse อีกครั้ง? — เพราะ codes แทน ratio เทียบ baseline; ต้องคูณกลับเพื่อคืน native units
-    2. ทำไม missing ใช้ all-ones แทน code0? — all-ones คือรวมทุกค่าที่เป็นไปได้; code0 ยืนยันค่าศูนย์จริง
-    3. ทำไมเลือก code ที่ p สูงสุดไม่เท่ากับ sampling? — argmax ให้ mode เดิมซ้ำ; sampling สะท้อน distribution
-    4. ทำไมสุ่ม R0/R1/R6 แยกจาก marginals ไม่ได้? — จะละทิ้ง conditional dependence ที่เชื่อม targets ใน TNBM
-    5. ทำไมมี 2020 parameters ทั้งที่ output แค่ 15 ค่า? — parameters เป็น entries ของ tensors ที่นิยาม distribution ไม่ใช่ค่าทำนาย 15 ค่าโดยตรง
-    6. ทำไมสุ่ม 1000 trajectories ไม่ได้เพิ่ม N เป็น1000? — เป็น samples จาก frozen model เดิม ไม่ใช่ผู้ป่วยอิสระที่สังเกตจริงเพิ่ม
-    7. ทำไม normalized score มี train SD ทั้งที่ไม่ train scaler? — SD ใช้แค่ scorer หลัง prediction ไม่เข้า predictor/inverse
-    8. ขั้นใดเปลี่ยนได้เมื่อฝึก? — optimizer เปลี่ยน $\theta$ เท่านั้น; fixed constants ต้องแก้เป็น design/config choice และประเมินใหม่
-    9. สิ่งที่ส่งออกเป็นเส้นเดียวหรือ distribution? — ส่ง joint draws ก่อน; เส้น median/mean เป็น summary ที่ผู้ใช้คำนวณภายหลัง
-    10. ดู Case 8 final fit แล้วอ้าง test accuracy ได้ไหม? — ไม่ได้ เพราะอยู่ใน final train; ใช้ OOF draws สำหรับ held-out score
+    1. **Why does inverse decoding use baseline again?** The codes represent baseline-relative ratios. Multiplying by the baseline plus offset restores the native units.
+    2. **Why use all-ones evidence for missing targets?** All-ones evidence sums over every possible code. Code 0 asserts an observed value of exactly zero.
+    3. **How does sampling differ from choosing the highest-probability code?** The argmax returns the same mode repeatedly. Sampling reflects the probability distribution.
+    4. **Why sample R0, R1, and R6 jointly?** Independent marginal draws would lose the conditional dependence between targets captured by the TNBM.
+    5. **Why are there 2020 parameters for 15 outputs?** The tensor entries define the distribution from which the 15 outcomes are drawn.
+    6. **How do 1000 sampled trajectories affect the independent sample size?** The draws come from the same frozen model. The observed subjects are the independent sampling units.
+    7. **Why do normalized scores use a training SD?** The scorer uses it after prediction. The predictor and fixed inverse do not use a fitted scaler.
+    8. **What changes during training?** The optimizer updates only $\theta$. A change to a fixed constant is a configuration or design change that needs a new evaluation.
+    9. **What does the model return?** It returns joint draws from the predictive distribution. The user can summarize them afterward as median or mean curves.
+    10. **Which Case 8 predictions can be used to assess test accuracy?** Use the held-out OOF draws. Case 8 was included in training the final fit.
 
-    ถ้าอธิบายตารางนี้ได้ครบ จะเห็นชัดว่า v4 เหลือ **TNBM เป็น learner เพียงส่วนเดียว** ขณะที่ encoding, evidence และ inverse เป็นเครื่องมือคงที่สำหรับเชื่อม clinical table กับ discrete probability model
+    The **TNBM is the only learned component** in this workflow. Fixed encoding, evidence, and inverse decoding connect the clinical data table to the discrete probability model.
     ''')]
 
     expanded=[]
