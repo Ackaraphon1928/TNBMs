@@ -1,4 +1,4 @@
-# Rejurun Trajectory Lab — TNBMs
+# Rejurun Trajectory Lab TNBMs
 
 The experiment trains only the **TNBM/MPS tensors**, then draws joint trajectories from the Born probabilities and decodes them using a fixed formula. It evaluates a single model.
 
